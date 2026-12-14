@@ -3493,6 +3493,7 @@
     let lightboxImages = [];
     let lightboxIndex = 0;
     let lightboxSign = null;
+    let lightboxCatalogId = "";
     let lightboxCustomText = "";
 
     function openSignLightbox(catalogId, signId, customText = "", imageIndex = 0) {
@@ -3500,6 +3501,7 @@
       const sign = catalog?.signs.find(s => s.id === signId);
       if (!sign) return;
       lightboxSign = sign;
+      lightboxCatalogId = catalogId;
       lightboxCustomText = customText;
       lightboxImages = getSignImages(sign);
       lightboxIndex = Math.max(0, Math.min(imageIndex, Math.max(0, lightboxImages.length - 1)));
@@ -3548,6 +3550,18 @@
             </div>
           </div>` : ""}
 
+          ${canEditCatalog() ? `
+          <div class="max-w-5xl w-full mx-auto bg-slate-900 border-x border-slate-700 px-5 py-3 flex flex-wrap items-center gap-2 text-xs">
+            <strong class="text-amber-300 mr-1">Image manager</strong>
+            <label class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-3 py-1.5 rounded-lg cursor-pointer">
+              Add images
+              <input type="file" accept="image/*" multiple class="hidden" onchange="addLightboxGalleryImages(event)" />
+            </label>
+            <button onclick="makeLightboxImageMain()" ${lightboxIndex === 0 || !current ? "disabled" : ""} class="bg-sky-600 hover:bg-sky-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-1.5 rounded-lg">${lightboxIndex === 0 ? "★ Main image" : "Make this main"}</button>
+            <button onclick="removeLightboxImage()" ${!current ? "disabled" : ""} class="bg-red-700 hover:bg-red-600 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-3 py-1.5 rounded-lg">Remove image</button>
+            <span id="lightboxImageStatus" class="text-slate-400"></span>
+          </div>` : ""}
+
           <div class="max-w-5xl w-full mx-auto bg-slate-900 border border-slate-700 rounded-b-2xl px-5 py-3 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
             <span><strong>Fabrication Notes:</strong> ${escapeHtml(sign.fabricationNotes || sign.description)}</span>
             <span class="font-mono text-slate-400">Sizes: ${escapeHtml((sign.sizes || []).join(" | "))}</span>
@@ -3567,6 +3581,91 @@
       lightboxIndex = (lightboxIndex + delta + lightboxImages.length) % lightboxImages.length;
       lightboxZoom = 100;
       renderSignLightbox();
+    }
+
+    function refreshLightboxAfterImageChange(preferredIndex = 0, message = "") {
+      lightboxImages = getSignImages(lightboxSign);
+      lightboxIndex = Math.max(0, Math.min(preferredIndex, Math.max(0, lightboxImages.length - 1)));
+      lightboxZoom = 100;
+      renderApp();
+      renderSignLightbox();
+      const status = document.getElementById("lightboxImageStatus");
+      if (status && message) status.textContent = message;
+    }
+
+    async function addLightboxGalleryImages(e) {
+      if (!canEditCatalog() || !lightboxSign) return;
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      const status = document.getElementById("lightboxImageStatus");
+      if (status) status.textContent = "Adding " + files.length + " image(s)…";
+      const before = JSON.stringify({ customImage: lightboxSign.customImage, galleryImages: lightboxSign.galleryImages || [] });
+      lightboxSign.galleryImages = normalizeGalleryImages(lightboxSign);
+      for (const file of files) {
+        try {
+          const src = await compressCatalogImage(file);
+          if (!lightboxSign.customImage) {
+            lightboxSign.customImage = src;
+          } else if (src !== lightboxSign.customImage && !lightboxSign.galleryImages.some(img => img.src === src)) {
+            lightboxSign.galleryImages.push({ src, caption: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "), kind: "Gallery" });
+          }
+        } catch (err) {
+          if (status) status.textContent = "Could not read " + file.name + ": " + err.message;
+        }
+      }
+      if (!saveState()) {
+        const old = JSON.parse(before);
+        lightboxSign.customImage = old.customImage;
+        lightboxSign.galleryImages = old.galleryImages;
+        refreshLightboxAfterImageChange(lightboxIndex, "Save failed — images were not changed.");
+        return;
+      }
+      refreshLightboxAfterImageChange(getSignImages(lightboxSign).length - 1, "Images added and saved.");
+      e.target.value = "";
+    }
+
+    function makeLightboxImageMain() {
+      if (!canEditCatalog() || !lightboxSign || lightboxIndex <= 0) return;
+      const gallery = normalizeGalleryImages(lightboxSign);
+      const selected = gallery[lightboxIndex - 1];
+      if (!selected) return;
+      const before = JSON.stringify({ customImage: lightboxSign.customImage, galleryImages: lightboxSign.galleryImages || [] });
+      const oldMain = lightboxSign.customImage;
+      lightboxSign.customImage = selected.src;
+      gallery.splice(lightboxIndex - 1, 1);
+      if (oldMain) gallery.unshift({ src: oldMain, caption: "Previous main stock image", kind: "Gallery" });
+      lightboxSign.galleryImages = gallery;
+      if (!saveState()) {
+        const old = JSON.parse(before);
+        lightboxSign.customImage = old.customImage;
+        lightboxSign.galleryImages = old.galleryImages;
+        refreshLightboxAfterImageChange(lightboxIndex, "Save failed — main image was not changed.");
+        return;
+      }
+      refreshLightboxAfterImageChange(0, "Main image updated and saved.");
+    }
+
+    function removeLightboxImage() {
+      if (!canEditCatalog() || !lightboxSign || !lightboxImages[lightboxIndex]) return;
+      const label = lightboxIndex === 0 ? "the main image" : "this gallery image";
+      if (!confirm("Remove " + label + " from this sign?")) return;
+      const before = JSON.stringify({ customImage: lightboxSign.customImage, galleryImages: lightboxSign.galleryImages || [] });
+      const gallery = normalizeGalleryImages(lightboxSign);
+      if (lightboxIndex === 0) {
+        const promoted = gallery.shift();
+        lightboxSign.customImage = promoted ? promoted.src : "";
+      } else {
+        gallery.splice(lightboxIndex - 1, 1);
+      }
+      lightboxSign.galleryImages = gallery;
+      if (!saveState()) {
+        const old = JSON.parse(before);
+        lightboxSign.customImage = old.customImage;
+        lightboxSign.galleryImages = old.galleryImages;
+        refreshLightboxAfterImageChange(lightboxIndex, "Save failed — image was not removed.");
+        return;
+      }
+      refreshLightboxAfterImageChange(Math.min(lightboxIndex, getSignImages(lightboxSign).length - 1), "Image removed and saved.");
     }
 
     function adjustLightboxZoom(delta) {
@@ -4481,8 +4580,8 @@
                 <p id="seImgStatus" class="text-amber-300 mt-1"></p>
               </div>
               <div class="bg-slate-800/60 border border-slate-700 rounded-lg p-3 space-y-2">
-                <label class="block text-slate-300 font-bold">Gallery Images (“View more” pop-out)</label>
-                <p class="text-slate-400">Add the other stock views, in-place examples, and actual photos for this sign type. The main stock image above stays first; these appear behind “View more.”</p>
+                <label class="block text-slate-300 font-bold">All Sign Images — add, remove, or choose main</label>
+                <p class="text-slate-400">Upload more images below, remove any image, or click “Make main” on an already-uploaded image. The main image appears on the card; the rest appear behind “View more.”</p>
                 <input type="file" accept="image/*" multiple onchange="handleGalleryArtUpload(event)" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-300" />
                 <div id="seGalleryPreview" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
                 <p id="seGalleryStatus" class="text-amber-300"></p>
@@ -4517,17 +4616,61 @@
     function renderEditorGalleryPreview() {
       const wrap = document.getElementById("seGalleryPreview");
       if (!wrap) return;
-      wrap.innerHTML = editorGalleryImages.length ? editorGalleryImages.map((img, i) => `
+      const mainSrc = document.getElementById("seCustomImg")?.value || "";
+      const mainCard = mainSrc ? `
+        <div class="bg-slate-900 border-2 border-amber-400 rounded-lg p-2 space-y-1">
+          <img src="${escapeHtml(mainSrc)}" alt="" class="w-full h-24 object-contain bg-white rounded" />
+          <div class="text-[11px] font-black text-amber-300">★ MAIN IMAGE</div>
+          <button type="button" onclick="removeEditorMainImage()" class="text-[11px] font-bold text-red-300 hover:text-red-200">Remove</button>
+        </div>` : "";
+      const galleryCards = editorGalleryImages.map((img, i) => `
         <div class="bg-slate-900 border border-slate-700 rounded-lg p-2 space-y-1">
           <img src="${escapeHtml(img.src)}" alt="" class="w-full h-24 object-contain bg-white rounded" />
           <input type="text" value="${escapeHtml(img.caption || "")}" placeholder="Caption (e.g. In place)" oninput="editorGalleryImages[${i}].caption = this.value" class="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-[11px] text-white" />
-          <button type="button" onclick="removeEditorGalleryImage(${i})" class="text-[11px] font-bold text-red-300 hover:text-red-200">Remove</button>
-        </div>`).join("") : `<p class="text-slate-500 col-span-full">No gallery images yet.</p>`;
+          <div class="flex items-center justify-between gap-2">
+            <button type="button" onclick="makeEditorGalleryImageMain(${i})" class="text-[11px] font-bold text-sky-300 hover:text-sky-200">Make main</button>
+            <button type="button" onclick="removeEditorGalleryImage(${i})" class="text-[11px] font-bold text-red-300 hover:text-red-200">Remove</button>
+          </div>
+        </div>`).join("");
+      wrap.innerHTML = (mainCard + galleryCards) || `<p class="text-slate-500 col-span-full">No images yet. Upload a main image above or add images here.</p>`;
+    }
+
+    function setEditorMainImage(src) {
+      const el = document.getElementById("seCustomImg");
+      if (el) el.value = src || "";
+      const prev = document.getElementById("seImgPreview");
+      if (prev) {
+        prev.src = src || "";
+        prev.classList.toggle("hidden", !src);
+      }
+      renderEditorGalleryPreview();
+    }
+
+    function makeEditorGalleryImageMain(index) {
+      const selected = editorGalleryImages[index];
+      if (!selected) return;
+      const oldMain = document.getElementById("seCustomImg")?.value || "";
+      editorGalleryImages.splice(index, 1);
+      if (oldMain && oldMain !== selected.src) {
+        editorGalleryImages.unshift({ src: oldMain, caption: "Previous main stock image", kind: "Gallery" });
+      }
+      setEditorMainImage(selected.src);
+      const status = document.getElementById("seGalleryStatus");
+      if (status) status.textContent = "Main image changed — click Save Sign SKU to save it.";
+    }
+
+    function removeEditorMainImage() {
+      const promoted = editorGalleryImages.shift();
+      setEditorMainImage(promoted ? promoted.src : "");
+      const status = document.getElementById("seGalleryStatus");
+      if (status) status.textContent = promoted ? "Main image removed; the next gallery image was promoted. Click Save Sign SKU to save." : "Main image removed. Click Save Sign SKU to save.";
     }
 
     function removeEditorGalleryImage(index) {
       editorGalleryImages.splice(index, 1);
       renderEditorGalleryPreview();
+      const status = document.getElementById("seGalleryStatus");
+      if (status) status.textContent = "Image removed — click Save Sign SKU to save the change.";
     }
 
     async function handleGalleryArtUpload(e) {
@@ -4538,13 +4681,18 @@
       for (const file of files) {
         try {
           const src = await compressCatalogImage(file);
-          editorGalleryImages.push({ src, caption: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "), kind: "Gallery" });
+          const mainSrc = document.getElementById("seCustomImg")?.value || "";
+          if (!mainSrc) {
+            setEditorMainImage(src);
+          } else if (src !== mainSrc && !editorGalleryImages.some(img => img.src === src)) {
+            editorGalleryImages.push({ src, caption: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "), kind: "Gallery" });
+          }
         } catch (err) {
           if (status) status.textContent = "Could not read " + file.name + ": " + err.message;
         }
       }
       renderEditorGalleryPreview();
-      if (status) status.textContent = editorGalleryImages.length + " gallery image(s) ready — click Save Sign SKU to save them.";
+      if (status) status.textContent = "Images ready — choose a main image if needed, then click Save Sign SKU.";
       e.target.value = "";
     }
 
@@ -4748,7 +4896,8 @@ function buildProductDraft(raw) {
           if (el) el.value = dataUrl;
           const prev = document.getElementById("seImgPreview");
           if (prev) { prev.src = dataUrl; prev.classList.remove("hidden"); }
-          if (status) status.textContent = "Image ready — click Save Sign SKU to save it permanently.";
+          renderEditorGalleryPreview();
+          if (status) status.textContent = "Main image ready — click Save Sign SKU to save it permanently.";
         };
         img.onerror = () => { if (status) status.textContent = "Could not read that image file."; };
         img.src = reader.result;
