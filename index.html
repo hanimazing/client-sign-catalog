@@ -1758,6 +1758,25 @@
       `;
     }
 
+    function normalizeGalleryImages(sign) {
+      const raw = Array.isArray(sign?.galleryImages) ? sign.galleryImages : [];
+      const seen = new Set();
+      return raw.map(item => {
+        if (typeof item === "string") return { src: item, caption: "", kind: "Gallery" };
+        return { src: item?.src || item?.url || "", caption: item?.caption || "", kind: item?.kind || "Gallery" };
+      }).filter(item => {
+        if (!item.src || item.src === sign?.customImage || seen.has(item.src)) return false;
+        seen.add(item.src);
+        return true;
+      });
+    }
+
+    function getSignImages(sign) {
+      const images = [];
+      if (sign?.customImage) images.push({ src: sign.customImage, caption: "Main stock image", kind: "Main" });
+      return images.concat(normalizeGalleryImages(sign));
+    }
+
     function renderSignArtwork(sign, customTextOverride = "", className = "w-full h-full") {
       if (sign.customImage) {
         return `<img src="${sign.customImage}" alt="${escapeHtml(sign.name)}" class="${className} object-contain bg-white rounded" />`;
@@ -3062,7 +3081,7 @@
                             ${escapeHtml(sign.sku)} • ${escapeHtml(sign.pageRef || "")}
                           </span>
                           <button onclick="openSignLightbox('${catalog.id}', '${sign.id}', '')" class="absolute bottom-2.5 right-2.5 bg-slate-900/90 hover:bg-slate-800 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg shadow transition">
-                            🔍 Enlarge
+                            ${getSignImages(sign).length > 1 ? `View more (${getSignImages(sign).length})` : "🔍 Enlarge"}
                           </button>
                           
                         </div>
@@ -3471,35 +3490,63 @@
     // 11. FULL-SCREEN SIGN LIGHTBOX (ZOOM UP TO 250%)
     // =========================================================================
     let lightboxZoom = 100;
+    let lightboxImages = [];
+    let lightboxIndex = 0;
+    let lightboxSign = null;
+    let lightboxCustomText = "";
 
-    function openSignLightbox(catalogId, signId, customText = "") {
+    function openSignLightbox(catalogId, signId, customText = "", imageIndex = 0) {
       const catalog = state.catalogs.find(c => c.id === catalogId);
       const sign = catalog?.signs.find(s => s.id === signId);
       if (!sign) return;
+      lightboxSign = sign;
+      lightboxCustomText = customText;
+      lightboxImages = getSignImages(sign);
+      lightboxIndex = Math.max(0, Math.min(imageIndex, Math.max(0, lightboxImages.length - 1)));
       lightboxZoom = 100;
+      renderSignLightbox();
+    }
 
+    function renderSignLightbox() {
+      const sign = lightboxSign;
+      if (!sign) return;
+      const current = lightboxImages[lightboxIndex];
       const root = document.getElementById("lightboxRoot");
       root.classList.remove("hidden");
       root.innerHTML = `
-        <div class="fixed inset-0 bg-black/90 backdrop-blur-md flex flex-col p-4 sm:p-8">
+        <div class="fixed inset-0 bg-black/90 backdrop-blur-md flex flex-col p-4 sm:p-8 overflow-y-auto">
           <div class="max-w-5xl w-full mx-auto flex items-center justify-between bg-slate-900 border border-slate-700 rounded-t-2xl px-5 py-3">
             <div>
               <span class="text-xs font-mono text-amber-400">${escapeHtml(sign.sku)} • ${escapeHtml(sign.pageRef || "")}</span>
               <h3 class="text-base font-black text-white">${escapeHtml(sign.name)}</h3>
+              ${lightboxImages.length > 1 ? `<p class="text-[11px] text-slate-400">Image ${lightboxIndex + 1} of ${lightboxImages.length}${current?.caption ? ` • ${escapeHtml(current.caption)}` : ""}</p>` : ""}
             </div>
             <div class="flex items-center gap-2">
               <button onclick="adjustLightboxZoom(-25)" class="bg-slate-800 hover:bg-slate-700 text-white px-2.5 py-1 rounded font-bold text-xs">− Zoom</button>
-              <span id="lightboxZoomLabel" class="text-xs font-mono text-amber-300 w-12 text-center">100%</span>
+              <span id="lightboxZoomLabel" class="text-xs font-mono text-amber-300 w-12 text-center">${lightboxZoom}%</span>
               <button onclick="adjustLightboxZoom(25)" class="bg-slate-800 hover:bg-slate-700 text-white px-2.5 py-1 rounded font-bold text-xs">+ Zoom</button>
               <button onclick="closeLightbox()" class="ml-2 bg-red-600 hover:bg-red-700 text-white px-3 py-1 rounded-lg font-bold text-xs">Close &times;</button>
             </div>
           </div>
 
-          <div class="max-w-5xl w-full mx-auto flex-1 bg-white overflow-auto flex items-center justify-center p-6 border-x border-slate-700">
-            <div id="lightboxStage" style="transform: scale(1); transform-origin: center center; transition: transform 0.15s ease;" class="w-full max-w-3xl">
-              ${renderSignArtwork(sign, customText, "w-full h-auto")}
+          <div class="max-w-5xl w-full mx-auto flex-1 bg-white overflow-auto flex items-center justify-center p-6 border-x border-slate-700 relative min-h-[320px]">
+            ${lightboxImages.length > 1 ? `<button onclick="stepSignGallery(-1)" class="absolute left-3 top-1/2 -translate-y-1/2 z-10 bg-slate-900/90 hover:bg-slate-800 text-white w-10 h-10 rounded-full font-black" title="Previous image">‹</button>` : ""}
+            <div id="lightboxStage" style="transform: scale(${lightboxZoom / 100}); transform-origin: center center; transition: transform 0.15s ease;" class="w-full max-w-3xl">
+              ${current ? `<img src="${escapeHtml(current.src)}" alt="${escapeHtml(sign.name)} — ${escapeHtml(current.caption || "sign image")}" class="w-full h-auto max-h-[62vh] object-contain bg-white rounded" />` : renderSignArtwork(sign, lightboxCustomText, "w-full h-auto")}
             </div>
+            ${lightboxImages.length > 1 ? `<button onclick="stepSignGallery(1)" class="absolute right-3 top-1/2 -translate-y-1/2 z-10 bg-slate-900/90 hover:bg-slate-800 text-white w-10 h-10 rounded-full font-black" title="Next image">›</button>` : ""}
           </div>
+
+          ${lightboxImages.length > 1 ? `
+          <div class="max-w-5xl w-full mx-auto bg-slate-950 border-x border-slate-700 px-4 py-3">
+            <div class="flex gap-2 overflow-x-auto pb-1">
+              ${lightboxImages.map((img, i) => `
+                <button onclick="selectSignGalleryImage(${i})" class="flex-shrink-0 w-24 text-left rounded-lg border ${i === lightboxIndex ? "border-amber-400 ring-2 ring-amber-400/40" : "border-slate-700"} bg-white p-1" title="${escapeHtml(img.caption || `Image ${i + 1}`)}">
+                  <img src="${escapeHtml(img.src)}" alt="" class="w-full h-16 object-contain bg-white rounded" loading="lazy" />
+                  <span class="block text-[9px] leading-tight text-slate-700 mt-1 truncate">${i === 0 ? "Main stock" : escapeHtml(img.caption || `Image ${i + 1}`)}</span>
+                </button>`).join("")}
+            </div>
+          </div>` : ""}
 
           <div class="max-w-5xl w-full mx-auto bg-slate-900 border border-slate-700 rounded-b-2xl px-5 py-3 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
             <span><strong>Fabrication Notes:</strong> ${escapeHtml(sign.fabricationNotes || sign.description)}</span>
@@ -3507,6 +3554,19 @@
           </div>
         </div>
       `;
+    }
+
+    function selectSignGalleryImage(index) {
+      lightboxIndex = Math.max(0, Math.min(index, lightboxImages.length - 1));
+      lightboxZoom = 100;
+      renderSignLightbox();
+    }
+
+    function stepSignGallery(delta) {
+      if (!lightboxImages.length) return;
+      lightboxIndex = (lightboxIndex + delta + lightboxImages.length) % lightboxImages.length;
+      lightboxZoom = 100;
+      renderSignLightbox();
     }
 
     function adjustLightboxZoom(delta) {
@@ -3548,7 +3608,7 @@
             <div class="p-6 space-y-4 max-h-[80vh] overflow-y-auto custom-scroll">
               <div class="bg-white rounded-xl p-4 h-52 flex items-center justify-center relative">
                 ${renderSignArtwork(sign, sign.defaultCustomText || "", "w-full h-full object-contain")}
-                <button onclick="openSignLightbox('${catalog.id}', '${sign.id}', '')" class="absolute bottom-2 right-2 bg-slate-900 text-white text-xs font-bold px-2.5 py-1 rounded-lg">🔍 Enlarge</button>
+                <button onclick="openSignLightbox('${catalog.id}', '${sign.id}', '')" class="absolute bottom-2 right-2 bg-slate-900 text-white text-xs font-bold px-2.5 py-1 rounded-lg">${getSignImages(sign).length > 1 ? `View more (${getSignImages(sign).length})` : "🔍 Enlarge"}</button>
               </div>
 
               <p class="text-xs text-slate-300 leading-relaxed">${escapeHtml(sign.description)}</p>
@@ -4376,6 +4436,7 @@
       if (!isMasterAdmin()) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
       const existing = signId ? catalog.signs.find(s => s.id === signId) : null;
+      editorGalleryImages = normalizeGalleryImages(existing || {});
 
       const modal = document.getElementById("modalRoot");
       modal.classList.remove("hidden");
@@ -4413,11 +4474,18 @@
                 <p id="seProductFilesStatus" class="text-amber-300"></p>
               </div>
               <div>
-                <label class="block text-slate-300 mb-1">Upload Custom Sign Image (PNG / JPG / SVG)</label>
+                <label class="block text-slate-300 mb-1">Main Stock Image (shown on the sign card)</label>
                 <input type="file" accept="image/*" onchange="handleSingleSignArtUpload(event)" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-300" />
                 <input type="hidden" id="seCustomImg" value="${escapeHtml(existing?.customImage || "")}" />
                 <img id="seImgPreview" src="${escapeHtml(existing?.customImage || "")}" class="${existing?.customImage ? "" : "hidden"} mt-2 max-h-40 rounded border border-slate-600 bg-white object-contain" />
                 <p id="seImgStatus" class="text-amber-300 mt-1"></p>
+              </div>
+              <div class="bg-slate-800/60 border border-slate-700 rounded-lg p-3 space-y-2">
+                <label class="block text-slate-300 font-bold">Gallery Images (“View more” pop-out)</label>
+                <p class="text-slate-400">Add the other stock views, in-place examples, and actual photos for this sign type. The main stock image above stays first; these appear behind “View more.”</p>
+                <input type="file" accept="image/*" multiple onchange="handleGalleryArtUpload(event)" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-300" />
+                <div id="seGalleryPreview" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
+                <p id="seGalleryStatus" class="text-amber-300"></p>
               </div>
               <div class="grid grid-cols-2 gap-3">
                 <div>
@@ -4441,6 +4509,66 @@
           </div>
         </div>
       `;
+      renderEditorGalleryPreview();
+    }
+
+    let editorGalleryImages = [];
+
+    function renderEditorGalleryPreview() {
+      const wrap = document.getElementById("seGalleryPreview");
+      if (!wrap) return;
+      wrap.innerHTML = editorGalleryImages.length ? editorGalleryImages.map((img, i) => `
+        <div class="bg-slate-900 border border-slate-700 rounded-lg p-2 space-y-1">
+          <img src="${escapeHtml(img.src)}" alt="" class="w-full h-24 object-contain bg-white rounded" />
+          <input type="text" value="${escapeHtml(img.caption || "")}" placeholder="Caption (e.g. In place)" oninput="editorGalleryImages[${i}].caption = this.value" class="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-[11px] text-white" />
+          <button type="button" onclick="removeEditorGalleryImage(${i})" class="text-[11px] font-bold text-red-300 hover:text-red-200">Remove</button>
+        </div>`).join("") : `<p class="text-slate-500 col-span-full">No gallery images yet.</p>`;
+    }
+
+    function removeEditorGalleryImage(index) {
+      editorGalleryImages.splice(index, 1);
+      renderEditorGalleryPreview();
+    }
+
+    async function handleGalleryArtUpload(e) {
+      const files = Array.from(e.target.files || []);
+      const status = document.getElementById("seGalleryStatus");
+      if (!files.length) return;
+      if (status) status.textContent = "Preparing " + files.length + " gallery image(s)…";
+      for (const file of files) {
+        try {
+          const src = await compressCatalogImage(file);
+          editorGalleryImages.push({ src, caption: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "), kind: "Gallery" });
+        } catch (err) {
+          if (status) status.textContent = "Could not read " + file.name + ": " + err.message;
+        }
+      }
+      renderEditorGalleryPreview();
+      if (status) status.textContent = editorGalleryImages.length + " gallery image(s) ready — click Save Sign SKU to save them.";
+      e.target.value = "";
+    }
+
+    function compressCatalogImage(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("read failed"));
+        reader.onload = () => {
+          if (file.type === "image/svg+xml") return resolve(reader.result);
+          const img = new Image();
+          img.onerror = () => reject(new Error("image decode failed"));
+          img.onload = () => {
+            const maxDim = 1400;
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(img.width * scale);
+            canvas.height = Math.round(img.height * scale);
+            canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL("image/jpeg", 0.88));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
     }
 
 // ===== Add product files (reference only) =====
@@ -4650,6 +4778,7 @@ function buildProductDraft(raw) {
           existing.name = name;
           existing.description = description;
           existing.customImage = customImage;
+          existing.galleryImages = editorGalleryImages;
           existing.sizes = sizes;
           existing.fabricationNotes = fabricationNotes;
           if (existing.substrates && existing.substrates[0]) {
@@ -4666,6 +4795,7 @@ function buildProductDraft(raw) {
           description,
           artType: "custom",
           customImage,
+          galleryImages: editorGalleryImages,
           sizes,
           substrates: [{ name: "Standard Substrate", price: basePrice }],
           addOns: [{ name: "Pre-drilled Holes", price: 10 }],
