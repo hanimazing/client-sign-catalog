@@ -1668,6 +1668,29 @@
         .replace(/'/g, "&#39;");
     }
 
+    function catalogInitials(name) {
+      const words = String(name || "Client").trim().split(/\s+/).filter(Boolean);
+      if (!words.length) return "C";
+      if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+      return (words[0][0] + words[1][0]).toUpperCase();
+    }
+
+    const CATALOG_LOGO_CACHE_BUST = Date.now();
+    function catalogLogoPath(catalogId) {
+      return `catalog-logos/${catalogId}.png`;
+    }
+    function catalogLogoPublicUrl(catalogId) {
+      return `${CLOUD_URL}/storage/v1/object/public/pm-images/${catalogLogoPath(catalogId)}?v=${CATALOG_LOGO_CACHE_BUST}`;
+    }
+
+    function renderCatalogLogo(catalog, sizeClass = "w-14 h-14") {
+      const logoSrc = (catalog && catalog.logoImage) || (catalog ? catalogLogoPublicUrl(catalog.id) : "");
+      return `<div class="${sizeClass} relative shrink-0 rounded-xl shadow-sm flex items-center justify-center font-black text-sm border border-slate-200 overflow-hidden" style="background-color:${escapeHtml((catalog && (catalog.secondaryColor || catalog.accentColor)) || "#0F172A")};color:#FFFFFF" title="${escapeHtml((catalog && catalog.name) || "Customer")} logo">
+        <span>${escapeHtml(catalogInitials(catalog && catalog.name))}</span>
+        ${logoSrc ? `<img src="${escapeHtml(logoSrc)}" alt="${escapeHtml(catalog.name)} logo" onerror="this.remove()" class="absolute inset-0 w-full h-full object-contain bg-white p-1.5" />` : ""}
+      </div>`;
+    }
+
     // =========================================================================
     // 3. PRECISION SVG SIGN & PACKAGE ARTWORK ENGINE
     // =========================================================================
@@ -2549,9 +2572,7 @@
                     <div class="p-6">
                       <div class="flex items-start justify-between gap-4">
                         <div class="flex items-center gap-3.5">
-                          <div class="w-12 h-14 rounded-r-lg rounded-l-sm shadow-lg flex items-center justify-center font-black text-sm border border-white/20 book-spine" style="background-color: ${cat.secondaryColor || '#0F172A'}; color: #FFFFFF;">
-                            BOOK
-                          </div>
+                          ${renderCatalogLogo(cat, "w-16 h-14")}
                           <div>
                             <h3 class="text-xl font-black text-white">${escapeHtml(cat.name)}</h3>
                             <div class="text-xs text-slate-400">${escapeHtml(cat.industry)}</div>
@@ -2592,6 +2613,9 @@
                         Open Catalog &rarr;
                       </button>
                       ${canEdit ? `
+                        <button onclick="openCatalogMetaEditorModal('${cat.id}')" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-2.5 py-2 rounded-lg text-xs transition">
+                          ✏️ Edit Client / Logo
+                        </button>
                         <button onclick="openPdfCatalogImporterModal('${cat.id}')" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 font-semibold px-2.5 py-2 rounded-lg text-xs transition">
                           📄 Update via PDF
                         </button>
@@ -2801,7 +2825,8 @@
                   </span>
                   ${isReadOnly ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-700">View Only</span>` : ""}
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex items-center gap-3 flex-wrap">
+                  ${renderCatalogLogo(catalog, "w-16 h-14 sm:w-20 sm:h-16")}
                   <h1 class="text-2xl sm:text-3xl font-black text-white">${escapeHtml(catalog.name)} Sign Catalog</h1>
                   ${editMode ? `
                     <button onclick="openCatalogMetaEditorModal('${catalog.id}', 'name')" class="bg-amber-500 hover:bg-amber-400 text-slate-950 p-1.5 rounded-lg shadow text-xs font-bold" title="Edit Catalog Title">✏️</button>
@@ -4087,17 +4112,36 @@
       if (!isMasterAdmin()) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
       if (!catalog) return;
+      const effectiveLogo = catalog.logoImage || catalogLogoPublicUrl(catalog.id);
 
       const modal = document.getElementById("modalRoot");
       modal.classList.remove("hidden");
       modal.innerHTML = `
         <div class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
-            <h3 class="text-base font-black text-white">Edit Catalog Header &amp; Settings</h3>
+          <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto custom-scroll">
+            <h3 class="text-base font-black text-white">Edit Client, Logo &amp; Catalog Settings</h3>
             <form onsubmit="saveCatalogMeta(event, '${catalog.id}')" class="space-y-3 text-xs">
               <div>
                 <label class="block text-slate-300 mb-1">Client / Catalog Name</label>
                 <input type="text" id="cmName" required value="${escapeHtml(catalog.name)}" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white font-bold" />
+              </div>
+              <div class="bg-slate-800/60 border border-dashed border-amber-500/50 rounded-xl p-3 space-y-3">
+                <div>
+                  <label class="block text-slate-300 font-bold">Customer Logo / Icon</label>
+                  <p class="text-slate-400 mt-0.5">Shown next to the customer name in the admin console and at the top of their client catalog. Transparent PNG or SVG works best.</p>
+                </div>
+                <div class="flex items-center gap-3">
+                  <div class="w-24 h-16 shrink-0 rounded-xl bg-white border border-slate-300 flex items-center justify-center overflow-hidden p-2">
+                    <img id="cmLogoPreview" src="${escapeHtml(effectiveLogo)}" alt="${escapeHtml(catalog.name)} logo preview" onerror="handleCatalogLogoPreviewError()" class="max-w-full max-h-full object-contain" />
+                    <span id="cmLogoPlaceholder" class="hidden font-black text-slate-500">${escapeHtml(catalogInitials(catalog.name))}</span>
+                  </div>
+                  <div class="flex-1 space-y-2">
+                    <input type="file" id="cmLogoFile" accept="image/png,image/jpeg,image/webp,image/svg+xml" onchange="handleCatalogLogoUpload(event)" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-300" />
+                    <button type="button" id="cmLogoRemove" onclick="removeCatalogLogo()" class="text-xs font-bold text-red-400 hover:underline">Remove logo</button>
+                  </div>
+                </div>
+                <input type="hidden" id="cmLogoImage" value="${escapeHtml(effectiveLogo)}" />
+                <p id="cmLogoStatus" class="text-amber-300"></p>
               </div>
               <div>
                 <label class="block text-slate-300 mb-1">Catalog Subtitle / Tagline</label>
@@ -4121,17 +4165,144 @@
       `;
     }
 
-    function saveCatalogMeta(e, catalogId) {
+    function setCatalogLogoPreview(dataUrl) {
+      const hidden = document.getElementById("cmLogoImage");
+      const preview = document.getElementById("cmLogoPreview");
+      const placeholder = document.getElementById("cmLogoPlaceholder");
+      const remove = document.getElementById("cmLogoRemove");
+      if (hidden) hidden.value = dataUrl || "";
+      if (preview) {
+        if (dataUrl) preview.src = dataUrl;
+        else preview.removeAttribute("src");
+        preview.classList.toggle("hidden", !dataUrl);
+      }
+      if (placeholder) placeholder.classList.toggle("hidden", !!dataUrl);
+      if (remove) remove.classList.toggle("hidden", !dataUrl);
+    }
+
+    function handleCatalogLogoPreviewError() {
+      const hidden = document.getElementById("cmLogoImage");
+      if (hidden && hidden.value.includes("/storage/v1/object/public/pm-images/catalog-logos/")) hidden.value = "";
+      setCatalogLogoPreview(hidden ? hidden.value : "");
+    }
+
+    function removeCatalogLogo() {
+      setCatalogLogoPreview("");
+      const file = document.getElementById("cmLogoFile");
+      if (file) file.value = "";
+      const status = document.getElementById("cmLogoStatus");
+      if (status) status.textContent = "Logo will be removed when you click Save Changes.";
+    }
+
+    function handleCatalogLogoUpload(e) {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const status = document.getElementById("cmLogoStatus");
+      const allowed = ["image/png", "image/jpeg", "image/webp", "image/svg+xml"];
+      if (!allowed.includes(file.type)) {
+        if (status) status.textContent = "Please choose a PNG, JPG, WebP, or SVG logo.";
+        e.target.value = "";
+        return;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        if (status) status.textContent = "That logo file is over 10 MB. Please choose a smaller file.";
+        e.target.value = "";
+        return;
+      }
+      if (status) status.textContent = "Preparing logo…";
+
+      const reader = new FileReader();
+      reader.onerror = () => { if (status) status.textContent = "Could not read that logo file."; };
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => {
+          // Some SVGs have no intrinsic size for canvas conversion. Keep a
+          // reasonably sized SVG as-is; it still saves with the catalog.
+          if (file.type === "image/svg+xml" && String(reader.result).length <= 750000) {
+            setCatalogLogoPreview(reader.result);
+            if (status) status.textContent = "Logo ready — click Save Changes to save it permanently.";
+          } else if (status) {
+            status.textContent = "Could not read that logo image.";
+          }
+        };
+        img.onload = () => {
+          // Keep logos small enough for local + cloud catalog saving while
+          // preserving transparency for PNG/WebP artwork.
+          let maxDim = 640;
+          let dataUrl = "";
+          while (maxDim >= 160) {
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+            dataUrl = canvas.toDataURL("image/png");
+            if (dataUrl.length <= 900000) break;
+            maxDim = Math.round(maxDim * 0.75);
+          }
+          setCatalogLogoPreview(dataUrl);
+          if (status) status.textContent = "Logo ready — click Save Changes to save it permanently.";
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function saveCatalogMeta(e, catalogId) {
       e.preventDefault();
       const catalog = state.catalogs.find(c => c.id === catalogId);
       if (!catalog) return;
+      const previous = {
+        name: catalog.name,
+        logoImage: catalog.logoImage || "",
+        tagline: catalog.tagline,
+        approverEmail: catalog.approverEmail,
+        standardNotes: catalog.standardNotes
+      };
+      let logoImage = document.getElementById("cmLogoImage").value;
+      const logoChanged = logoImage !== previous.logoImage &&
+        !(logoImage.includes("/storage/v1/object/public/pm-images/catalog-logos/") && !previous.logoImage);
+      const status = document.getElementById("cmLogoStatus");
+
+      if (cloudClient && cloudUser && logoImage.startsWith("data:")) {
+        if (status) status.textContent = "Publishing logo…";
+        try {
+          const blob = await (await fetch(logoImage)).blob();
+          const { error } = await cloudClient.storage.from("pm-images").upload(
+            catalogLogoPath(catalog.id), blob,
+            { upsert: true, contentType: blob.type || "image/png", cacheControl: "0" }
+          );
+          if (error) throw error;
+          logoImage = `${catalogLogoPublicUrl(catalog.id).split("?")[0]}?v=${Date.now()}`;
+        } catch (err) {
+          console.warn("Logo publish failed:", err);
+          if (status) status.textContent = "Logo could not be published. Check your Mission Control sign-in, then click Save Changes again.";
+          return;
+        }
+      } else if (cloudClient && cloudUser && !logoImage) {
+        if (status) status.textContent = "Removing published logo…";
+        const { error } = await cloudClient.storage.from("pm-images").remove([catalogLogoPath(catalog.id)]);
+        if (error) {
+          console.warn("Logo removal failed:", error);
+          if (status) status.textContent = "Published logo could not be removed. Check your Mission Control sign-in, then click Save Changes again.";
+          return;
+        }
+      }
+
       catalog.name = document.getElementById("cmName").value.trim();
+      catalog.logoImage = logoImage;
       catalog.tagline = document.getElementById("cmTagline").value.trim();
       catalog.approverEmail = document.getElementById("cmApprover").value.trim();
       catalog.standardNotes = document.getElementById("cmNotes").value.trim();
-      saveState();
+      if (!saveState()) {
+        Object.assign(catalog, previous);
+        return;
+      }
       closeModal();
       renderApp();
+      if (logoChanged && !(cloudClient && cloudUser)) {
+        alert("Logo saved on this device. To make it visible in the customer's standalone catalog, open the catalog through Mission Control, edit the client, and save the logo again.");
+      }
     }
 
     function openSignEditorModal(catalogId, signId = null) {
@@ -4603,6 +4774,7 @@ function buildProductDraft(raw) {
         accentColor: (document.getElementById("ncBrand1") || {}).value || "#dc2626",
         secondaryColor: (document.getElementById("ncBrand2") || {}).value || "#b45309",
         brandColorsSet: true,
+        logoImage: "",
         domain,
         approverEmail,
         standardNotes: "All signage fabricated per approved brand standards by FASTSIGNS Charlotte.",
@@ -4827,6 +4999,7 @@ function buildProductDraft(raw) {
           industry: "Commercial Signage",
           accentColor: "#CC0000",
           secondaryColor: "#0F172A",
+          logoImage: "",
           domain: "clientcompany.com",
           approverEmail: FASTSIGNS_DISPATCH_EMAIL,
           standardNotes: "Imported from brand standards PDF.",
