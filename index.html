@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>FASTSIGNS® Client Catalog Book Ordering Portal</title>
+  <title>Client Sign Catalog</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
@@ -35,7 +35,7 @@
     }
 
     /* ===== Light theme + per-customer brand colors (Dec 11, 2026) ===== */
-    :root { --brand: #dc2626; --brand2: #b45309; }
+    :root { --brand: #334155; --brand2: #64748b; }
     body { background-color: #f1f5f9 !important; color: #0f172a !important; }
     header#topGlobalHeader, footer { background: #ffffff !important; border-color: #e2e8f0 !important; }
     header#topGlobalHeader { border-bottom: 3px solid var(--brand) !important; }
@@ -51,7 +51,7 @@
     .hover\:text-white:hover { color: #0f172a !important; }
     input, select, textarea { color: #0f172a !important; }
     input::placeholder, textarea::placeholder { color: #94a3b8 !important; }
-    /* Brand accents replace FASTSIGNS red / amber inside a customer catalog */
+    /* Customer brand accents inside each catalog */
     .bg-red-600, .bg-red-700 { background-color: var(--brand) !important; }
     .hover\:bg-red-700:hover, .hover\:bg-red-600:hover, .hover\:bg-red-500:hover { background-color: var(--brand) !important; filter: brightness(1.12); }
     .text-red-400, .text-red-300, .text-red-200 { color: var(--brand) !important; }
@@ -91,12 +91,10 @@
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
       <!-- Brand Home -->
       <div class="flex items-center gap-3 cursor-pointer" onclick="handleBrandHomeClick()">
-        <div class="bg-red-600 text-white font-black tracking-tight px-2.5 py-1 rounded text-sm shadow">
-          FASTSIGNS<span class="text-[10px] align-top">®</span>
-        </div>
+        <div id="globalBrandMark" class="w-10 h-10 shrink-0 rounded-xl text-white font-black tracking-tight flex items-center justify-center text-sm shadow overflow-hidden" style="background-color:var(--brand)">SC</div>
         <div>
-          <div class="font-bold text-white text-sm sm:text-base leading-tight">Client Sign Catalog Books</div>
-          <div class="text-[11px] text-slate-400 hidden sm:block">Charlotte Center #176 • Multi-Tenant B2B Ordering</div>
+          <div id="globalBrandTitle" class="font-bold text-white text-sm sm:text-base leading-tight">Client Sign Catalog</div>
+          <div id="globalBrandSub" class="text-[11px] text-slate-400 hidden sm:block">Customer sign standards &amp; ordering</div>
         </div>
       </div>
 
@@ -117,8 +115,8 @@
   <!-- FOOTER -->
   <footer class="bg-slate-900 border-t border-slate-700/80 py-4 px-4 text-xs text-slate-400 no-print">
     <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-      <div>FASTSIGNS® of Charlotte #176 • 3400-A South Tryon St, Charlotte, NC 28217 • (704) 527-9102</div>
-      <div id="footerDispatch" class="font-mono text-[11px] text-slate-500">Dispatch: hannah.ewing@fastsigns.com</div>
+      <div>Client Sign Catalog</div>
+      <div class="text-[11px] text-slate-500">Customer sign standards &amp; ordering</div>
     </div>
   </footer>
 
@@ -229,7 +227,7 @@
           passcode: "FS2026",
           role: "master_admin",
           catalogId: "ALL",
-          title: "Project Manager & Sole Catalog Admin • FASTSIGNS #176"
+          title: "Project Manager & Sole Catalog Admin"
         },
         {
           id: "usr-fs-view",
@@ -238,7 +236,7 @@
           passcode: "FS-4812",
           role: "staff_view_only",
           catalogId: "ALL",
-          title: "Account Executive (View Only) • FASTSIGNS #176"
+          title: "Account Executive (View Only)"
         },
         {
           id: "usr-sarah",
@@ -287,7 +285,7 @@
           secondaryColor: "#C2410C",
           domain: "amkinggroup.com",
           approverEmail: "sarahs@amkinggroup.com",
-          standardNotes: "All signage uses standard materials & colors through FASTSIGNS of Charlotte. New custom artwork must be directed by Sarah Smith (sarahs@amkinggroup.com).",
+          standardNotes: "All signage uses standard materials & colors. New custom artwork must be directed by Sarah Smith (sarahs@amkinggroup.com).",
           packages: [
             {
               id: "pkg-amk-mobilization",
@@ -1471,6 +1469,18 @@
       }
     }
 
+    function stripCatalogBrandingText(value) {
+      if (typeof value !== "string") return value;
+      return value
+        .replace(/through FASTSIGNS of Charlotte/gi, "through the production team")
+        .replace(/by FASTSIGNS of Charlotte/gi, "by the production team")
+        .replace(/FASTSIGNS Charlotte produces/gi, "The production team produces")
+        .replace(/FASTSIGNS of Charlotte(?: #176)?/gi, "the production team")
+        .replace(/FASTSIGNS Charlotte/gi, "the production team")
+        .replace(/FASTSIGNS(?: #176)?/gi, "the production team")
+        .replace(/FastSigns/g, "the production team");
+    }
+
     function normalizeState(parsed) {
       try {
         if (!parsed || !Array.isArray(parsed.catalogs) || !Array.isArray(parsed.users)) {
@@ -1495,6 +1505,30 @@
               }
             }
           }
+        }
+        for (const catalog of mergedState.catalogs) {
+          catalog.tagline = stripCatalogBrandingText(catalog.tagline || "");
+          catalog.industry = stripCatalogBrandingText(catalog.industry || "");
+          catalog.standardNotes = stripCatalogBrandingText(catalog.standardNotes || "");
+          for (const sign of catalog.signs || []) {
+            sign.name = stripCatalogBrandingText(sign.name || "");
+            sign.description = stripCatalogBrandingText(sign.description || "");
+            sign.fabricationNotes = stripCatalogBrandingText(sign.fabricationNotes || "");
+            sign.defaultCustomText = stripCatalogBrandingText(sign.defaultCustomText || "");
+          }
+          for (const pkg of catalog.packages || []) {
+            pkg.name = stripCatalogBrandingText(pkg.name || "");
+            pkg.tagline = stripCatalogBrandingText(pkg.tagline || "");
+            pkg.description = stripCatalogBrandingText(pkg.description || "");
+          }
+        }
+        for (const user of mergedState.users) {
+          user.title = stripCatalogBrandingText(user.title || "")
+            .replace(/the production team Staff/gi, "Catalog Staff")
+            .replace(/ • the production team$/i, "");
+        }
+        for (const order of mergedState.orders || []) {
+          if (order.status === "Approved & Sent to FastSigns") order.status = "Approved & Sent for Production";
         }
         const greystar = mergedState.catalogs.find(c => c.id === "cat-greystar");
         if (greystar) {
@@ -2376,7 +2410,7 @@
         <div class="flex items-center gap-2 bg-slate-800/90 border border-slate-700 px-2.5 py-1 rounded-lg">
           <div class="text-right hidden sm:block">
             <div class="text-xs font-bold text-white leading-none">${escapeHtml(user.name)}</div>
-            <div class="text-[10px] text-slate-400 mt-0.5">${user.role === "master_admin" ? "Master Admin" : (user.role === "staff_view_only" ? "FASTSIGNS View Only" : (user.role === "approver" ? "Order Approver" : "Standard Buyer"))}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">${user.role === "master_admin" ? "Master Admin" : (user.role === "staff_view_only" ? "Staff View Only" : (user.role === "approver" ? "Order Approver" : "Standard Buyer"))}</div>
           </div>
           <button onclick="openChangePasscodeModal()" class="text-xs bg-slate-700 hover:bg-slate-600 text-amber-300 px-2 py-1 rounded font-semibold transition" title="Change Your Passcode">
             🔑
@@ -2403,10 +2437,10 @@
         const def = BRAND_COLOR_DEFAULTS[c.id];
         if (def && !c.brandColorsSet) { c.accentColor = def[0]; c.secondaryColor = def[1]; c.brandColorsSet = true; }
       }
-      const catalog = getActiveCatalog();
+      const catalog = state.activeCatalogId ? state.catalogs.find(c => c.id === state.activeCatalogId) : null;
       const root = document.documentElement.style;
-      root.setProperty("--brand", (catalog && catalog.accentColor) || "#dc2626");
-      root.setProperty("--brand2", (catalog && catalog.secondaryColor) || "#b45309");
+      root.setProperty("--brand", (catalog && catalog.accentColor) || "#334155");
+      root.setProperty("--brand2", (catalog && catalog.secondaryColor) || "#64748b");
     }
     function setCatalogBrandColor(catalogId, field, value) {
       const catalog = state.catalogs.find(c => c.id === catalogId);
@@ -2416,10 +2450,32 @@
       saveState();
       applyBrandTheme();
     }
+    function updateGlobalBranding() {
+      const mark = document.getElementById("globalBrandMark");
+      const title = document.getElementById("globalBrandTitle");
+      const sub = document.getElementById("globalBrandSub");
+      if (!mark || !title || !sub) return;
+      const catalog = state.activeCatalogId
+        ? state.catalogs.find(c => c.id === state.activeCatalogId)
+        : null;
+      if (catalog) {
+        mark.innerHTML = catalog.logoImage
+          ? `<img src="${escapeHtml(catalog.logoImage)}" alt="" class="w-full h-full object-contain bg-white p-1" />`
+          : escapeHtml(catalogInitials(catalog.name));
+        title.textContent = `${catalog.name} Sign Catalog`;
+        sub.textContent = catalog.tagline || "Customer sign standards & ordering";
+        document.title = `${catalog.name} Sign Catalog`;
+      } else {
+        mark.textContent = "SC";
+        title.textContent = "Client Sign Catalog";
+        sub.textContent = "Customer sign standards & ordering";
+        document.title = "Client Sign Catalog";
+      }
+    }
+
     function renderApp() {
       applyBrandTheme();
-      const footerDispatch = document.getElementById("footerDispatch");
-      if (footerDispatch) footerDispatch.classList.toggle("hidden", state.activeCatalogId === "cat-greystar");
+      updateGlobalBranding();
       renderHeaderControls();
       const viewport = document.getElementById("appViewport");
       const user = getActiveUser();
@@ -2436,7 +2492,7 @@
 
       const catalog = getActiveCatalog();
       if (!catalog) {
-        viewport.innerHTML = `<div class="p-8 text-center text-slate-400">No catalog assigned to your account. Contact FASTSIGNS Charlotte.</div>`;
+        viewport.innerHTML = `<div class="p-8 text-center text-slate-400">No catalog assigned to your account. Contact your catalog administrator.</div>`;
         return;
       }
 
@@ -2462,7 +2518,7 @@
             <div class="bg-slate-900/80 border border-slate-700 rounded-xl p-4 space-y-2 text-xs text-slate-300">
               <div class="font-bold text-white uppercase tracking-wider text-[11px]">Portal Role Architecture</div>
               <div>• <strong class="text-amber-400">Master Admin (Hannah Ewing):</strong> Sole catalog administrator, PDF catalog importer, and catalog editor.</div>
-              <div>• <strong class="text-sky-400">Order Approvers (Sarah Smith / Elena Rostova):</strong> Review, approve ("Send to FastSigns"), or deny ("Reply w/ Comments") requisitions.</div>
+              <div>• <strong class="text-sky-400">Order Approvers (Sarah Smith / Elena Rostova):</strong> Review, approve ("Send for Production"), or deny ("Reply w/ Comments") requisitions.</div>
               <div>• <strong class="text-emerald-400">Field Buyers:</strong> Configure standardized signs &amp; packages and submit for manager approval.</div>
             </div>
           </div>
@@ -2483,7 +2539,7 @@
               <div>
                 <div class="flex items-center justify-between mb-1">
                   <label class="block text-xs font-semibold text-slate-300">Passcode</label>
-                  <a href="mailto:hannah.ewing@fastsigns.com?subject=Catalog%20Portal%20Passcode%20Reset%20Request" class="text-[11px] text-amber-400 hover:underline">Forgot your passcode? Request a reset</a>
+                  <span class="text-[11px] text-slate-400">Forgot your passcode? Contact your catalog administrator.</span>
                 </div>
                 <input type="password" id="loginPasscode" required placeholder="••••••••" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-red-500" />
               </div>
@@ -2498,7 +2554,7 @@
                 ${state.users.map(u => `
                   <button type="button" onclick="loginWithUser('${u.id}')" class="text-left bg-slate-800/90 hover:bg-slate-700 border border-slate-700 rounded-lg p-2.5 transition">
                     <div class="text-xs font-bold text-white truncate">${escapeHtml(u.name)}</div>
-                    <div class="text-[10px] text-amber-400 font-mono truncate">${u.role === "master_admin" ? "Master Admin" : (u.role === "staff_view_only" ? "FS View Only" : (u.role === "approver" ? "Client Approver" : "Field Buyer"))} • ${escapeHtml(u.passcode)}</div>
+                    <div class="text-[10px] text-amber-400 font-mono truncate">${u.role === "master_admin" ? "Master Admin" : (u.role === "staff_view_only" ? "Staff View Only" : (u.role === "approver" ? "Client Approver" : "Field Buyer"))} • ${escapeHtml(u.passcode)}</div>
                   </button>
                 `).join("")}
               </div>
@@ -2524,7 +2580,7 @@
             <div>
               <div class="flex items-center gap-2">
                 <span class="px-2.5 py-0.5 rounded bg-red-600 text-white text-[11px] font-black uppercase tracking-wider">Master Console</span>
-                ${!canEdit ? `<span class="px-2.5 py-0.5 rounded bg-sky-900/80 border border-sky-700 text-sky-200 text-[11px] font-bold">FASTSIGNS View-Only Mode</span>` : ""}
+                ${!canEdit ? `<span class="px-2.5 py-0.5 rounded bg-sky-900/80 border border-sky-700 text-sky-200 text-[11px] font-bold">Staff View-Only Mode</span>` : ""}
               </div>
               <h1 class="text-2xl font-black text-white mt-1.5">Client Sign Catalog Books</h1>
               <p class="text-xs text-slate-400 mt-0.5">Manage multi-tenant client sign catalogs, scan multi-page brand PDFs, and review order routing.</p>
@@ -2536,7 +2592,7 @@
                   <span>📄 Add / Update via Multi-Page PDF</span>
                 </button>
                 <button onclick="openFastsignsTeamModal()" class="bg-slate-800 hover:bg-slate-700 text-white border border-slate-600 font-bold px-3.5 py-2.5 rounded-xl text-xs transition">
-                  👥 FASTSIGNS Team
+                  👥 Catalog Team
                 </button>
                 <button onclick="openNewCatalogModal()" class="bg-red-600 hover:bg-red-700 text-white font-bold px-3.5 py-2.5 rounded-xl text-xs shadow transition">
                   + New Catalog
@@ -2656,38 +2712,38 @@
           <h2 class="text-lg font-black text-white">${escapeHtml(catalog.name)} Brand Standards</h2>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div class="bg-slate-800 border border-slate-700 rounded-xl overflow-hidden">
-              <div class="h-16" style="background-color:${catalog.accentColor || '#dc2626'}"></div>
+              <div class="h-16" style="background-color:${catalog.accentColor || '#334155'}"></div>
               <div class="p-4 text-xs"><div class="font-black text-white text-sm">Primary Brand Color</div>
               <div class="font-mono text-slate-300">${escapeHtml(catalog.accentColor || '')}</div></div>
             </div>
             <div class="bg-slate-800 border border-slate-700 rounded-xl overflow-hidden">
-              <div class="h-16" style="background-color:${catalog.secondaryColor || '#b45309'}"></div>
+              <div class="h-16" style="background-color:${catalog.secondaryColor || '#64748b'}"></div>
               <div class="p-4 text-xs"><div class="font-black text-white text-sm">Secondary Brand Color</div>
               <div class="font-mono text-slate-300">${escapeHtml(catalog.secondaryColor || '')}</div></div>
             </div>
           </div>
           ${catalog.standardNotes ? `<p class="text-sm text-slate-300">${escapeHtml(catalog.standardNotes)}</p>` : ""}
-          <p class="text-xs text-slate-400">Full brand standards for this catalog are being added.${catalog.id === "cat-greystar" ? "" : " Questions on artwork or colors: Hannah Ewing, hannah.ewing@fastsigns.com, (980) 383-0719."}</p>
+          <p class="text-xs text-slate-400">Full brand standards for this catalog are being added.</p>
         </div>`;
     }
 
     function renderCatalogLanding(catalog, catOrders, pendingCount) {
-      const brand = catalog.accentColor || "#dc2626";
-      const brand2 = catalog.secondaryColor || "#b45309";
+      const brand = catalog.accentColor || "#334155";
+      const brand2 = catalog.secondaryColor || "#64748b";
       const imgs = catalog.signs.filter(x => x.customImage).slice(0, 4);
       const cats = [...new Set(catalog.signs.map(x => x.category))];
       const isAMK = catalog.id === "cat-amking";
       const isGreystar = catalog.id === "cat-greystar";
       const heroTitle = isAMK ? "Design. Build. Better. — On Every Jobsite." : `${escapeHtml(catalog.name)} Signage, Made Simple.`;
       const heroSub = isAMK
-        ? "Your standardized jobsite, safety, and facility signage — built to the 2023 A M King Toolbox standards (pages 58–67) and produced locally by FASTSIGNS of Charlotte."
-        : escapeHtml(catalog.tagline || "Standardized signage for your locations, produced by FASTSIGNS of Charlotte.");
+        ? "Your standardized jobsite, safety, and facility signage — built to the 2023 A M King Toolbox standards (pages 58–67) and produced locally to brand standard."
+        : escapeHtml(catalog.tagline || "Standardized signage for your locations.");
       const steps = [
         ["1", "Browse the catalog", "Pick a sign package for a full jobsite, or individual signs for one-off needs. Every item shows sizes, materials, and pricing up front."],
         ["2", "Configure your sign", "Choose size and material, add options like grommets, pre-drilled holes, or an install kit, and enter any custom copy (jobsite name, directional text, etc.)."],
         ["3", "Add to cart & check out", "Enter your project name, PO number, delivery address, and whether installation is needed. Review everything before submitting."],
         ["4", "Approval", catalog.approverEmail ? `Your order routes to your approver (${escapeHtml(catalog.approverEmail)}) for sign-off before production begins.` : "Your order routes to your designated approver for sign-off before production begins."],
-        ["5", "Production & delivery", "Once approved, FASTSIGNS Charlotte produces your signs to brand standard and delivers to your site — or installs them, if you selected installation."],
+        ["5", "Production & delivery", "Once approved, your signs are produced to brand standard and delivered to your site — or installed, if you selected installation."],
         ["6", "Track it here", isGreystar ? "Check the Orders & Approvals tab any time to see order status." : "Check the Orders & Approvals tab any time to see order status. Questions at any step: Hannah Ewing, (980) 383-0719."]
       ];
       return `
@@ -2763,9 +2819,8 @@
               <p class="text-xs text-slate-400 mt-1">${st[2]}</p></div>`).join("")}
           </div>
           ${isGreystar ? "" : `<div class="mt-5 rounded-xl p-4 text-xs" style="background:${brand}14;border:1px solid ${brand}55;color:#334155">
-            <strong>Good to know:</strong> ${escapeHtml(catalog.standardNotes || "All signage is produced to your approved brand standards by FASTSIGNS of Charlotte.")}
+            <strong>Good to know:</strong> ${escapeHtml(catalog.standardNotes || "All signage is produced to your approved brand standards.")}
             ${catalog.approverEmail ? ` Orders are approved by <strong>${escapeHtml(catalog.approverEmail)}</strong> before production.` : ""}
-            Need something custom or not in the catalog? Contact Hannah Ewing — hannah.ewing@fastsigns.com · (980) 383-0719 · FASTSIGNS of Charlotte #176, 3400-A South Tryon St.
           </div>`}
           <div class="flex flex-wrap gap-3 mt-5">
             <button onclick="setCatalogTab('signs')" class="px-5 py-2.5 rounded-xl font-black text-sm shadow" style="background:${brand};color:#fff">Start an Order →</button>
@@ -2810,8 +2865,8 @@
 
                   <span class="flex items-center gap-1.5 bg-slate-900 border border-slate-700 px-2.5 py-1 rounded-lg text-xs font-bold text-slate-300" title="Customer brand colors">
                     🎨 Brand
-                    <input type="color" value="${catalog.accentColor || '#dc2626'}" onchange="setCatalogBrandColor('${catalog.id}', 'accentColor', this.value)" class="w-6 h-6 rounded cursor-pointer bg-transparent border-0 p-0" title="Primary brand color" />
-                    <input type="color" value="${catalog.secondaryColor || '#b45309'}" onchange="setCatalogBrandColor('${catalog.id}', 'secondaryColor', this.value)" class="w-6 h-6 rounded cursor-pointer bg-transparent border-0 p-0" title="Secondary brand color" />
+                    <input type="color" value="${catalog.accentColor || '#334155'}" onchange="setCatalogBrandColor('${catalog.id}', 'accentColor', this.value)" class="w-6 h-6 rounded cursor-pointer bg-transparent border-0 p-0" title="Primary brand color" />
+                    <input type="color" value="${catalog.secondaryColor || '#64748b'}" onchange="setCatalogBrandColor('${catalog.id}', 'secondaryColor', this.value)" class="w-6 h-6 rounded cursor-pointer bg-transparent border-0 p-0" title="Secondary brand color" />
                   </span>
                   <button onclick="openClientUsersModal('${catalog.id}')" class="bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700 font-bold px-3 py-1.5 rounded-lg text-xs transition">
                     👤 Client Users &amp; Approvers
@@ -3133,7 +3188,7 @@
       return `
         <div class="space-y-4">
           ${ordersList.map(ord => {
-            const statusBadge = ord.status === "Approved & Sent to FastSigns"
+            const statusBadge = ord.status === "Approved & Sent for Production"
               ? "bg-emerald-950 text-emerald-300 border-emerald-700"
               : (ord.status === "Denied" ? "bg-red-950 text-red-300 border-red-700" : "bg-amber-950 text-amber-300 border-amber-700");
 
@@ -3177,7 +3232,7 @@
                   ${approverAllowed ? `
                     <div class="flex flex-wrap items-center gap-2">
                       <button onclick="approveOrderAndSendToFastsigns('${ord.id}')" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold shadow transition">
-                        ✓ Approve: Send to FastSigns
+                        ✓ Approve: Send for Production
                       </button>
                       <button onclick="openDenyOrderModal('${ord.id}')" class="bg-red-600 hover:bg-red-700 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold shadow transition">
                         ✕ Denied: Reply
@@ -3753,7 +3808,7 @@
         `${idx + 1}. (${it.qty}x) ${it.title} | Size: ${it.size} | Material: ${it.substrate}${it.customCopy ? ` | Copy: ${it.customCopy}` : ""} — $${(it.unitPrice * it.qty).toFixed(2)}`
       ).join("\n");
 
-      const approveBody = `FASTSIGNS Charlotte Intake (${FASTSIGNS_DISPATCH_EMAIL}),\n\nAPPROVED FOR PRODUCTION — Please fabricate and ship the following ${ord.catalogName} sign order:\n\nOrder ID: ${ord.id}\nProject: ${ord.projectName}\nJob # / PO: ${ord.poNumber} (Phase: ${ord.phaseCode || "N/A"})\nDelivery Address: ${ord.deliveryAddress}\nRequester: ${ord.requesterName} (${ord.requesterEmail})\nApproved By: ${ord.approverEmail}\nInstall Instructions: ${ord.installInstructions}\nComments: ${ord.comments || "None"}\nTotal Authorized: $${Number(ord.total).toFixed(2)}\n\nITEMIZED SIGN MANIFEST:\n${manifest}`;
+      const approveBody = `Production Intake,\n\nAPPROVED FOR PRODUCTION — Please fabricate and ship the following ${ord.catalogName} sign order:\n\nOrder ID: ${ord.id}\nProject: ${ord.projectName}\nJob # / PO: ${ord.poNumber} (Phase: ${ord.phaseCode || "N/A"})\nDelivery Address: ${ord.deliveryAddress}\nRequester: ${ord.requesterName} (${ord.requesterEmail})\nApproved By: ${ord.approverEmail}\nInstall Instructions: ${ord.installInstructions}\nComments: ${ord.comments || "None"}\nTotal Authorized: $${Number(ord.total).toFixed(2)}\n\nITEMIZED SIGN MANIFEST:\n${manifest}`;
 
       const approveMailto = `mailto:${FASTSIGNS_DISPATCH_EMAIL}?cc=${encodeURIComponent(ord.requesterEmail)}&subject=${encodeURIComponent(`APPROVED SIGN ORDER [${ord.id}] - ${ord.catalogName} (${ord.projectName})`)}&body=${encodeURIComponent(approveBody)}`;
 
@@ -3761,7 +3816,7 @@
 
       const denyMailto = `mailto:${ord.requesterEmail}?cc=${encodeURIComponent(ord.approverEmail)}&subject=${encodeURIComponent(`DENIED / REVISION NEEDED: Sign Order Request [${ord.id}]`)}&body=${encodeURIComponent(denyBody)}`;
 
-      const requestEmailText = `TO: ${ord.approverEmail}\nCC: ${ord.requesterEmail}\nSUBJECT: ORDER REQUEST [${ord.id}]: ${ord.catalogName} — ${ord.projectName} ($${Number(ord.total).toFixed(2)})\n\n------------------------------------------------------------\nORDER REQUEST FOR APPROVAL\n------------------------------------------------------------\nRequester: ${ord.requesterName} (${ord.requesterEmail})\nProject: ${ord.projectName} | Job/PO: ${ord.poNumber}\nDelivery: ${ord.deliveryAddress}\nInstall Instructions: ${ord.installInstructions}\nComments: ${ord.comments || "None"}\n\nITEMS REQUESTED:\n${manifest}\n\nTOTAL: $${Number(ord.total).toFixed(2)}\n\n------------------------------------------------------------\nAPPROVER ACTIONS:\n[ ✓ APPROVE: SEND TO FASTSIGNS ] -> ${FASTSIGNS_DISPATCH_EMAIL}\n[ ✕ DENIED: REPLY ] -> ${ord.requesterEmail}\n------------------------------------------------------------`;
+      const requestEmailText = `TO: ${ord.approverEmail}\nCC: ${ord.requesterEmail}\nSUBJECT: ORDER REQUEST [${ord.id}]: ${ord.catalogName} — ${ord.projectName} ($${Number(ord.total).toFixed(2)})\n\n------------------------------------------------------------\nORDER REQUEST FOR APPROVAL\n------------------------------------------------------------\nRequester: ${ord.requesterName} (${ord.requesterEmail})\nProject: ${ord.projectName} | Job/PO: ${ord.poNumber}\nDelivery: ${ord.deliveryAddress}\nInstall Instructions: ${ord.installInstructions}\nComments: ${ord.comments || "None"}\n\nITEMS REQUESTED:\n${manifest}\n\nTOTAL: $${Number(ord.total).toFixed(2)}\n\n------------------------------------------------------------\nAPPROVER ACTIONS:\n[ ✓ APPROVE: SEND FOR PRODUCTION ]\n[ ✕ DENIED: REPLY ] -> ${ord.requesterEmail}\n------------------------------------------------------------`;
 
       return { approveMailto, denyMailto, requestEmailText };
     }
@@ -3791,7 +3846,7 @@
                 <div class="text-xs font-bold text-white">Interactive Approver Action Buttons (Embedded in Email):</div>
                 <div class="flex flex-wrap gap-3">
                   <button onclick="approveOrderAndSendToFastsigns('${ord.id}')" class="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-bold py-2.5 px-4 rounded-xl text-xs shadow transition">
-                    ✓ Approve: Send to FastSigns (${FASTSIGNS_DISPATCH_EMAIL})
+                    ✓ Approve: Send for Production
                   </button>
                   <button onclick="openDenyOrderModal('${ord.id}')" class="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 px-4 rounded-xl text-xs shadow transition">
                     ✕ Denied: Reply to ${escapeHtml(ord.requesterName)}
@@ -3814,7 +3869,7 @@
     function approveOrderAndSendToFastsigns(orderId) {
       const ord = state.orders.find(o => o.id === orderId);
       if (!ord) return;
-      ord.status = "Approved & Sent to FastSigns";
+      ord.status = "Approved & Sent for Production";
       saveState();
       renderApp();
       const payloads = buildOrderEmailPayloads(ord);
@@ -3875,7 +3930,7 @@
     }
 
     // =========================================================================
-    // 14. SOLE MASTER ADMIN EDITORS (SIGNS, PACKAGES, USERS, FASTSIGNS TEAM)
+    // 14. SOLE MASTER ADMIN EDITORS (SIGNS, PACKAGES, USERS, CATALOG TEAM)
     // =========================================================================
     function generatePasscode(prefix = "FS") {
       return `${prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -3941,7 +3996,7 @@
     function openFastsignsTeamModal() {
       if (!isMasterAdmin()) return;
       const fsMembers = state.users.filter(u => u.role === "master_admin" || u.role === "staff_view_only");
-      const defaultCode = generatePasscode("FS");
+      const defaultCode = generatePasscode("SC");
 
       const modal = document.getElementById("modalRoot");
       modal.classList.remove("hidden");
@@ -3950,7 +4005,7 @@
           <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-6 space-y-5 shadow-2xl">
             <div class="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>
-                <h3 class="text-base font-black text-white">FASTSIGNS Team Members (View-Only Staff)</h3>
+                <h3 class="text-base font-black text-white">Catalog Team Members (View-Only Staff)</h3>
                 <p class="text-xs text-slate-400">Hannah Ewing is the sole Catalog Admin. Added staff receive strict View-Only privileges.</p>
               </div>
               <button onclick="closeModal()" class="text-slate-400 hover:text-white text-xl">&times;</button>
@@ -3962,8 +4017,8 @@
                 <input type="text" id="fsName" required placeholder="e.g. Jordan Taylor" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-white" />
               </div>
               <div>
-                <label class="block text-slate-300 mb-1">FASTSIGNS Email *</label>
-                <input type="email" id="fsEmail" required placeholder="jordan@fastsigns.com" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-white" />
+                <label class="block text-slate-300 mb-1">Work Email *</label>
+                <input type="email" id="fsEmail" required placeholder="name@company.com" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-white" />
               </div>
               <div>
                 <label class="block text-slate-300 mb-1">Privilege Level</label>
@@ -3975,11 +4030,11 @@
                 <label class="block text-slate-300 mb-1">Generated Passcode</label>
                 <div class="flex gap-1.5">
                   <input type="text" id="fsPass" required value="${defaultCode}" class="w-full bg-slate-900 border border-slate-600 rounded-lg px-3 py-2 text-amber-300 font-mono font-bold" />
-                  <button type="button" onclick="document.getElementById('fsPass').value=generatePasscode('FS')" class="bg-slate-700 px-2.5 rounded-lg text-white font-bold" title="Roll New Passcode">🎲</button>
+                  <button type="button" onclick="document.getElementById('fsPass').value=generatePasscode('SC')" class="bg-slate-700 px-2.5 rounded-lg text-white font-bold" title="Roll New Passcode">🎲</button>
                 </div>
               </div>
               <div class="sm:col-span-2">
-                <button type="submit" class="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-2 rounded-lg">+ Add FASTSIGNS Team Member</button>
+                <button type="submit" class="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-2 rounded-lg">+ Add Catalog Team Member</button>
               </div>
             </form>
 
@@ -3992,7 +4047,7 @@
                   </div>
                   <div class="flex items-center gap-2">
                     <input type="text" value="${escapeHtml(m.passcode)}" onchange="updateUserPasscode('${m.id}', this.value)" class="w-24 bg-slate-900 border border-slate-600 rounded px-2 py-1 text-amber-300 font-mono text-center" title="Edit Passcode" />
-                    <a href="mailto:${encodeURIComponent(m.email)}?subject=${encodeURIComponent("FASTSIGNS Catalog Portal Access")}&body=${encodeURIComponent(`Hi ${m.name},\n\nYour FASTSIGNS Catalog Portal View-Only login is ready:\nEmail: ${m.email}\nPasscode: ${m.passcode}`)}" class="bg-slate-700 hover:bg-slate-600 text-white px-2.5 py-1 rounded font-semibold">✉ Send Login</a>
+                    <a href="mailto:${encodeURIComponent(m.email)}?subject=${encodeURIComponent("Sign Catalog Portal Access")}&body=${encodeURIComponent(`Hi ${m.name},\n\nYour Sign Catalog Portal view-only login is ready:\nEmail: ${m.email}\nPasscode: ${m.passcode}`)}" class="bg-slate-700 hover:bg-slate-600 text-white px-2.5 py-1 rounded font-semibold">✉ Send Login</a>
                     ${m.role !== "master_admin" ? `
                       <button onclick="loginWithUser('${m.id}'); closeModal();" class="bg-sky-700 hover:bg-sky-600 text-white px-2.5 py-1 rounded font-semibold">Test View</button>
                       <button onclick="removeUserById('${m.id}', 'fs')" class="text-red-400 hover:text-red-300 font-bold px-1">&times;</button>
@@ -4015,7 +4070,7 @@
         passcode: document.getElementById("fsPass").value.trim(),
         role: "staff_view_only",
         catalogId: "ALL",
-        title: "FASTSIGNS Staff (View Only)"
+        title: "Catalog Staff (View Only)"
       });
       saveState();
       openFastsignsTeamModal();
@@ -4757,9 +4812,9 @@ function buildProductDraft(raw) {
               </div>
               <div class="flex items-center gap-3">
                 <label class="flex items-center gap-2 text-slate-300">Primary brand color
-                  <input type="color" id="ncBrand1" value="#dc2626" class="w-8 h-8 rounded cursor-pointer bg-transparent border-0 p-0" /></label>
+                  <input type="color" id="ncBrand1" value="#334155" class="w-8 h-8 rounded cursor-pointer bg-transparent border-0 p-0" /></label>
                 <label class="flex items-center gap-2 text-slate-300">Secondary
-                  <input type="color" id="ncBrand2" value="#b45309" class="w-8 h-8 rounded cursor-pointer bg-transparent border-0 p-0" /></label>
+                  <input type="color" id="ncBrand2" value="#64748b" class="w-8 h-8 rounded cursor-pointer bg-transparent border-0 p-0" /></label>
               </div>
               <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg bg-slate-800 text-slate-300 font-bold">Cancel</button>
@@ -4783,13 +4838,13 @@ function buildProductDraft(raw) {
         name,
         tagline: "Standardized Client Facility & Jobsite Signage Catalog",
         industry: "Commercial Enterprise",
-        accentColor: (document.getElementById("ncBrand1") || {}).value || "#dc2626",
-        secondaryColor: (document.getElementById("ncBrand2") || {}).value || "#b45309",
+        accentColor: (document.getElementById("ncBrand1") || {}).value || "#334155",
+        secondaryColor: (document.getElementById("ncBrand2") || {}).value || "#64748b",
         brandColorsSet: true,
         logoImage: "",
         domain,
         approverEmail,
-        standardNotes: "All signage fabricated per approved brand standards by FASTSIGNS Charlotte.",
+        standardNotes: "All signage fabricated per approved brand standards.",
         packages: [],
         signs: []
       });
