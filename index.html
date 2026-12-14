@@ -118,7 +118,7 @@
   <footer class="bg-slate-900 border-t border-slate-700/80 py-4 px-4 text-xs text-slate-400 no-print">
     <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
       <div>FASTSIGNS® of Charlotte #176 • 3400-A South Tryon St, Charlotte, NC 28217 • (704) 527-9102</div>
-      <div class="font-mono text-[11px] text-slate-500">Dispatch: hannah.ewing@fastsigns.com</div>
+      <div id="footerDispatch" class="font-mono text-[11px] text-slate-500">Dispatch: hannah.ewing@fastsigns.com</div>
     </div>
   </footer>
 
@@ -800,13 +800,13 @@
         {
           "id": "cat-greystar",
           "name": "Greystar",
-          "tagline": "Multifamily leasing, wayfinding & property signage \u2014 draft catalog, sizes/materials/pricing to confirm",
+          "tagline": "Multifamily leasing, wayfinding and property signage",
           "industry": "Multifamily Residential \u2022 Apartment Communities",
           "accentColor": "#003A5D",
           "secondaryColor": "#0E7490",
           "domain": "greystar.com",
           "approverEmail": "",
-          "standardNotes": "Draft Greystar catalog built from the Greystar catalog images report (38 images deduped to 28 products). Confirm size, material, hardware and price on each item before ordering.",
+          "standardNotes": "",
           "packages": [],
           "signs": [
                     {
@@ -1494,6 +1494,15 @@
                 savedCat.signs.push(structuredClone(defSign));
               }
             }
+          }
+        }
+        const greystar = mergedState.catalogs.find(c => c.id === "cat-greystar");
+        if (greystar) {
+          if (greystar.tagline === "Multifamily leasing, wayfinding & property signage — draft catalog, sizes/materials/pricing to confirm") {
+            greystar.tagline = "Multifamily leasing, wayfinding and property signage";
+          }
+          if (greystar.standardNotes === "Draft Greystar catalog built from the Greystar catalog images report (38 images deduped to 28 products). Confirm size, material, hardware and price on each item before ordering.") {
+            greystar.standardNotes = "";
           }
         }
         return mergedState;
@@ -2409,6 +2418,8 @@
     }
     function renderApp() {
       applyBrandTheme();
+      const footerDispatch = document.getElementById("footerDispatch");
+      if (footerDispatch) footerDispatch.classList.toggle("hidden", state.activeCatalogId === "cat-greystar");
       renderHeaderControls();
       const viewport = document.getElementById("appViewport");
       const user = getActiveUser();
@@ -2655,8 +2666,8 @@
               <div class="font-mono text-slate-300">${escapeHtml(catalog.secondaryColor || '')}</div></div>
             </div>
           </div>
-          <p class="text-sm text-slate-300">${escapeHtml(catalog.standardNotes || '')}</p>
-          <p class="text-xs text-slate-400">Full brand standards for this catalog are being added. Questions on artwork or colors: Hannah Ewing, hannah.ewing@fastsigns.com, (980) 383-0719.</p>
+          ${catalog.standardNotes ? `<p class="text-sm text-slate-300">${escapeHtml(catalog.standardNotes)}</p>` : ""}
+          <p class="text-xs text-slate-400">Full brand standards for this catalog are being added.${catalog.id === "cat-greystar" ? "" : " Questions on artwork or colors: Hannah Ewing, hannah.ewing@fastsigns.com, (980) 383-0719."}</p>
         </div>`;
     }
 
@@ -2666,6 +2677,7 @@
       const imgs = catalog.signs.filter(x => x.customImage).slice(0, 4);
       const cats = [...new Set(catalog.signs.map(x => x.category))];
       const isAMK = catalog.id === "cat-amking";
+      const isGreystar = catalog.id === "cat-greystar";
       const heroTitle = isAMK ? "Design. Build. Better. — On Every Jobsite." : `${escapeHtml(catalog.name)} Signage, Made Simple.`;
       const heroSub = isAMK
         ? "Your standardized jobsite, safety, and facility signage — built to the 2023 A M King Toolbox standards (pages 58–67) and produced locally by FASTSIGNS of Charlotte."
@@ -2676,7 +2688,7 @@
         ["3", "Add to cart & check out", "Enter your project name, PO number, delivery address, and whether installation is needed. Review everything before submitting."],
         ["4", "Approval", catalog.approverEmail ? `Your order routes to your approver (${escapeHtml(catalog.approverEmail)}) for sign-off before production begins.` : "Your order routes to your designated approver for sign-off before production begins."],
         ["5", "Production & delivery", "Once approved, FASTSIGNS Charlotte produces your signs to brand standard and delivers to your site — or installs them, if you selected installation."],
-        ["6", "Track it here", "Check the Orders & Approvals tab any time to see order status. Questions at any step: Hannah Ewing, (980) 383-0719."]
+        ["6", "Track it here", isGreystar ? "Check the Orders & Approvals tab any time to see order status." : "Check the Orders & Approvals tab any time to see order status. Questions at any step: Hannah Ewing, (980) 383-0719."]
       ];
       return `
       <div class="space-y-6">
@@ -2685,7 +2697,7 @@
           <div class="p-8 sm:p-10 text-white" style="background:linear-gradient(120deg, ${brand} 0%, ${brand} 55%, ${brand2} 130%)">
             <div class="text-[11px] font-black uppercase tracking-[0.2em]" style="color:rgba(255,255,255,.92)">${escapeHtml(catalog.industry || "")}</div>
             <h2 class="text-3xl sm:text-4xl font-black mt-2 leading-tight" style="color:#fff">${heroTitle}</h2>
-            <p class="mt-3 max-w-2xl text-sm sm:text-base" style="color:rgba(255,255,255,.92)">${heroSub}</p>
+            ${isGreystar ? "" : `<p class="mt-3 max-w-2xl text-sm sm:text-base" style="color:rgba(255,255,255,.92)">${heroSub}</p>`}
             <div class="flex flex-wrap gap-3 mt-6">
               <button onclick="setCatalogTab('signs')" class="px-5 py-2.5 rounded-xl font-black text-sm shadow" style="background:#fff;color:${brand}">🪧 Browse the Catalog →</button>
               <button onclick="setCatalogTab('packages')" class="px-5 py-2.5 rounded-xl font-black text-sm border-2" style="border-color:rgba(255,255,255,.85);color:#fff;background:transparent">📦 Sign Packages</button>
@@ -2737,7 +2749,7 @@
               <span class="flex items-center gap-2 text-xs font-bold text-slate-300 border border-slate-700 rounded-full pl-1 pr-3 py-1"><span class="w-5 h-5 rounded-full border border-slate-300" style="background:${brand}"></span>Primary ${brand}</span>
               <span class="flex items-center gap-2 text-xs font-bold text-slate-300 border border-slate-700 rounded-full pl-1 pr-3 py-1"><span class="w-5 h-5 rounded-full border border-slate-300" style="background:${brand2}"></span>Secondary ${brand2}</span>
             </div>
-            <p class="text-xs text-slate-400 mt-4">${escapeHtml(catalog.standardNotes || "")}</p>`}
+            ${catalog.standardNotes ? `<p class="text-xs text-slate-400 mt-4">${escapeHtml(catalog.standardNotes)}</p>` : ""}`}
         </div>
 
         <!-- HOW TO ORDER -->
@@ -2750,11 +2762,11 @@
               <div class="font-black text-white mt-2 text-sm">${st[1]}</div>
               <p class="text-xs text-slate-400 mt-1">${st[2]}</p></div>`).join("")}
           </div>
-          <div class="mt-5 rounded-xl p-4 text-xs" style="background:${brand}14;border:1px solid ${brand}55;color:#334155">
+          ${isGreystar ? "" : `<div class="mt-5 rounded-xl p-4 text-xs" style="background:${brand}14;border:1px solid ${brand}55;color:#334155">
             <strong>Good to know:</strong> ${escapeHtml(catalog.standardNotes || "All signage is produced to your approved brand standards by FASTSIGNS of Charlotte.")}
             ${catalog.approverEmail ? ` Orders are approved by <strong>${escapeHtml(catalog.approverEmail)}</strong> before production.` : ""}
             Need something custom or not in the catalog? Contact Hannah Ewing — hannah.ewing@fastsigns.com · (980) 383-0719 · FASTSIGNS of Charlotte #176, 3400-A South Tryon St.
-          </div>
+          </div>`}
           <div class="flex flex-wrap gap-3 mt-5">
             <button onclick="setCatalogTab('signs')" class="px-5 py-2.5 rounded-xl font-black text-sm shadow" style="background:${brand};color:#fff">Start an Order →</button>
             <button onclick="setCatalogTab('packages')" class="px-5 py-2.5 rounded-xl font-black text-sm border border-slate-600 text-slate-300">Shop Packages</button>
@@ -2838,7 +2850,7 @@
                     <button onclick="openCatalogMetaEditorModal('${catalog.id}', 'tagline')" class="bg-amber-500 hover:bg-amber-400 text-slate-950 p-1 rounded shadow text-[11px] font-bold" title="Edit Catalog Subtitle">✏️</button>
                   ` : ""}
                 </div>
-                <p class="text-xs text-slate-400 pt-1">${escapeHtml(catalog.standardNotes)}</p>
+                ${catalog.standardNotes ? `<p class="text-xs text-slate-400 pt-1">${escapeHtml(catalog.standardNotes)}</p>` : ""}
               </div>
 
               <!-- Layout Switcher (Book Spread vs Card Grid) -->
