@@ -218,30 +218,158 @@
       el.textContent = msg;
     }
 
+    // ---- Access model -------------------------------------------------
+    // Membership rooms (app_users.rooms, csv) may carry a per-room role:
+    //   catalog:<slug>@<role>   role = user | view_only | approver | admin
+    //   catalog[@<role>]        master-catalog room (see below)
+    // Legacy plain catalog:<slug> takes the legacy global role:
+    // approver -> approver, buyer -> user, staff_view_only -> view_only;
+    // employee/standard (or anything else) -> user. An explicit @role
+    // always wins over the global role for that catalog.
+    // Master catalog access = global role admin OR a `catalog` room token
+    // (any @role). Decision: the master room grants *viewing* the master
+    // console and every catalog read-only; it never by itself grants
+    // editing, ordering, or approving. Editing a catalog requires global
+    // admin or catalog:<slug>@admin for that slug; ordering/approving
+    // likewise come only from an explicit catalog:<slug> membership (or
+    // global admin). Catalog-only users never see the master console.
+    const CATALOG_ROLE_RANK = { view_only: 1, user: 2, approver: 3, admin: 4 };
+    function normalizeCatalogRole(role, fallback = "user") {
+      const r = String(role || "").trim().toLowerCase();
+      if (r === "admin") return "admin";
+      if (r === "approver") return "approver";
+      if (r === "view_only" || r === "staff_view_only" || r === "viewer") return "view_only";
+      if (r === "user" || r === "buyer" || r === "employee" || r === "standard") return "user";
+      return fallback;
+    }
+    function legacyCatalogRole() {
+      return normalizeCatalogRole(membership && membership.role, "user");
+    }
+    function membershipAccess() {
+      const access = { catalogRoles: {}, masterRoomRole: null };
+      if (!membership) return access;
+      for (const raw of membership.rooms || []) {
+        const token = String(raw || "").trim().toLowerCase();
+        if (!token) continue;
+        const at = token.indexOf("@");
+        const base = at >= 0 ? token.slice(0, at) : token;
+        const explicitRole = at >= 0 ? normalizeCatalogRole(token.slice(at + 1), "view_only") : null;
+        if (base === "catalog") {
+          access.masterRoomRole = explicitRole || "view_only";
+        } else if (base.startsWith("catalog:")) {
+          const slug = base.slice(8);
+          if (!/^[a-z0-9][a-z0-9_-]*$/.test(slug)) continue;
+          const role = explicitRole || legacyCatalogRole();
+          const prev = access.catalogRoles[slug];
+          if (!prev || CATALOG_ROLE_RANK[role] > CATALOG_ROLE_RANK[prev]) access.catalogRoles[slug] = role;
+        }
+      }
+      return access;
+    }
+    function isGlobalAdmin() {
+      return !!membership && String(membership.role || "").toLowerCase() === "admin";
+    }
+    // True master admin = global admin only (creates/deletes catalogs,
+    // team/client-user management, PDF import). Master-room holders who
+    // are not global admins get the console read-only, per catalog below.
+    function isMasterAdmin() { return isGlobalAdmin(); }
+    function hasMasterAccess() {
+      return isGlobalAdmin() || membershipAccess().masterRoomRole !== null;
+    }
+    function explicitCatalogSlugs() {
+      return Object.keys(membershipAccess().catalogRoles);
+    }
     function myCatalogSlugs() {
       if (!membership) return [];
-      if (membership.role === "admin") return Object.values(ROOM_SLUGS);
-      return membership.rooms.filter(r => r.startsWith("catalog:")).map(r => r.slice(8));
+      if (hasMasterAccess()) return Object.values(ROOM_SLUGS);
+      return explicitCatalogSlugs();
+    }
+    function slugForCatalog(catalogOrId) {
+      const id = catalogOrId && typeof catalogOrId === "object" ? catalogOrId.id : catalogOrId;
+      if (!id) return null;
+      return ROOM_SLUGS[id] || String(id).replace(/^cat-/, "").toLowerCase();
+    }
+    // Resolve the catalog an access helper should judge: an explicit
+    // catalog id/slug/object/order, else the active catalog. A legacy
+    // user-object argument is accepted and ignored (membership is the
+    // authority), so canEditCatalog(user) judges the active catalog.
+    function resolveCatalogArg(args) {
+      for (const a of args) {
+        if (!a) continue;
+        if (typeof a === "string") return a;
+        if (typeof a === "object" && a.catalogId) return a.catalogId;
+        if (typeof a === "object" && (a.signs || a.packages)) return a;
+      }
+      return state.activeCatalogId;
+    }
+    // Per-catalog role: admin | approver | user | view_only | null (none).
+    function catalogRoleFor(...args) {
+      if (!membership) return null;
+      if (isGlobalAdmin()) return "admin";
+      const slug = slugForCatalog(resolveCatalogArg(args));
+      if (!slug) return null;
+      const access = membershipAccess();
+      if (access.catalogRoles[slug]) return access.catalogRoles[slug];
+      if (access.masterRoomRole !== null) return "view_only"; // master = view all
+      return null;
+    }
+    function canEditCatalog(...args) { return catalogRoleFor(...args) === "admin"; }
+    function canApproveOrders(...args) {
+      const role = catalogRoleFor(...args);
+      return role === "approver" || role === "admin";
+    }
+    function canOrderCatalog(...args) {
+      const role = catalogRoleFor(...args);
+      return role === "user" || role === "approver" || role === "admin";
+    }
+    // Name kept for existing call sites; now per-catalog view-only
+    // (explicit @view_only, legacy staff_view_only on their own catalogs,
+    // or master-room viewing of a catalog they are not a member of).
+    function isViewOnlyStaff(...args) { return catalogRoleFor(...args) === "view_only"; }
+    // Orders rows may only be written for catalogs the account is an
+    // explicit member of with an ordering/approving/admin role (global
+    // admin: all). Never for view_only, never for master-room viewing.
+    function canSaveOrdersForCatalog(catalogOrId) {
+      if (isGlobalAdmin()) return true;
+      const slug = slugForCatalog(catalogOrId);
+      const role = slug ? membershipAccess().catalogRoles[slug] : null;
+      return role === "user" || role === "approver" || role === "admin";
+    }
+    function catalogRoleLabel(role) {
+      return role === "admin" ? "Catalog Admin"
+        : role === "approver" ? "Order Approver"
+        : role === "view_only" ? "View Only"
+        : role === "user" ? "Standard Buyer" : "Catalog User";
+    }
+    function currentRoleLabel() {
+      if (isGlobalAdmin()) return "Master Admin";
+      if (state.activeCatalogId) return catalogRoleLabel(catalogRoleFor(state.activeCatalogId));
+      if (hasMasterAccess()) return "Master Catalog · View Only";
+      return "Catalog User";
     }
 
     async function cloudPush() {
       if (!cloudClient || !cloudUser || !membership) return;
+      const writable = state.catalogs.filter(c => canEditCatalog(c.id) || canSaveOrdersForCatalog(c.id));
+      if (!writable.length) return; // view-only / master-view: nothing to save
       cloudStatus("☁ Saving…");
       let failed = false;
-      for (const catalog of state.catalogs) {
-        const slug = ROOM_SLUGS[catalog.id] || String(catalog.id || "").replace(/^cat-/, "");
+      for (const catalog of writable) {
+        const slug = slugForCatalog(catalog.id);
         if (!slug) continue;
-        if (membership.role === "admin") {
+        if (canEditCatalog(catalog.id)) {
           const { error } = await cloudClient.from("catalog_state").upsert({
             id: "room:" + slug, data: { catalog }, updated_at: new Date().toISOString(), updated_by: cloudUser.email
           });
           if (error) { failed = true; console.warn("Room save failed:", error); }
         }
-        const orders = state.orders.filter(o => o.catalogId === catalog.id);
-        const { error: oErr } = await cloudClient.from("catalog_state").upsert({
-          id: "orders:" + slug, data: { orders }, updated_at: new Date().toISOString(), updated_by: cloudUser.email
-        });
-        if (oErr) { failed = true; console.warn("Orders save failed:", oErr); }
+        if (canSaveOrdersForCatalog(catalog.id)) {
+          const orders = state.orders.filter(o => o.catalogId === catalog.id);
+          const { error: oErr } = await cloudClient.from("catalog_state").upsert({
+            id: "orders:" + slug, data: { orders }, updated_at: new Date().toISOString(), updated_by: cloudUser.email
+          });
+          if (oErr) { failed = true; console.warn("Orders save failed:", oErr); }
+        }
       }
       cloudStatus(failed ? "☁ Save failed — check connection and try again" : "☁ Saved ✓");
     }
@@ -280,43 +408,78 @@
           email, display_name: row.display_name || email, role: row.role,
           rooms: (row.rooms || "").split(",").map(x => x.trim()).filter(Boolean)
         };
-        const slugs = myCatalogSlugs();
+        // Data loading: catalog-only accounts load ONLY their own
+        // catalog:<slug> room + orders rows. Master access (global admin
+        // or `catalog` room) loads every catalog room for viewing, but
+        // orders rows only for explicit member catalogs — except global
+        // admin, who loads all orders. Other catalogs are never loaded
+        // for a catalog-only user.
+        const memberSlugs = explicitCatalogSlugs();
+        const master = hasMasterAccess();
         state.catalogs = [];
         state.orders = [];
-        if (slugs.length) {
-          let q = cloudClient.from("catalog_state").select("id,data");
-          q = membership.role === "admin"
-            ? q.or("id.like.room:%,id.like.orders:%")
-            : q.in("id", slugs.flatMap(sl => ["room:" + sl, "orders:" + sl]));
-          const { data: roomRows, error: rErr } = await q;
-          if (rErr) { cloudStatus("☁ Catalog load failed"); console.warn(rErr); return; }
+        if (master || memberSlugs.length) {
+          let roomRows = [];
+          if (master) {
+            const { data, error } = await cloudClient.from("catalog_state")
+              .select("id,data").like("id", "room:%");
+            if (error) { cloudStatus("☁ Catalog load failed"); console.warn(error); return; }
+            roomRows.push(...(data || []));
+            const orderIds = isGlobalAdmin() ? null : memberSlugs.map(sl => "orders:" + sl);
+            if (isGlobalAdmin() || orderIds.length) {
+              let oq = cloudClient.from("catalog_state").select("id,data");
+              oq = isGlobalAdmin() ? oq.like("id", "orders:%") : oq.in("id", orderIds);
+              const { data: oData, error: oErr } = await oq;
+              if (oErr) { cloudStatus("☁ Catalog load failed"); console.warn(oErr); return; }
+              roomRows.push(...(oData || []));
+            }
+          } else {
+            const { data, error } = await cloudClient.from("catalog_state")
+              .select("id,data").in("id", memberSlugs.flatMap(sl => ["room:" + sl, "orders:" + sl]));
+            if (error) { cloudStatus("☁ Catalog load failed"); console.warn(error); return; }
+            roomRows = data || [];
+          }
           const order = Object.values(ROOM_SLUGS);
-          const found = (roomRows || []).filter(r => r.id.startsWith("room:") && r.data?.catalog)
-            .sort((a, b) => order.indexOf(a.id.slice(5)) - order.indexOf(b.id.slice(5)));
+          const rank = sl => { const i = order.indexOf(sl); return i < 0 ? order.length : i; };
+          const found = roomRows.filter(r => r.id.startsWith("room:") && r.data?.catalog)
+            .filter(r => master || memberSlugs.includes(r.id.slice(5)))
+            .sort((a, b) => rank(a.id.slice(5)) - rank(b.id.slice(5)) || a.id.localeCompare(b.id));
           for (const roomRow of found) {
+            const slug = roomRow.id.slice(5);
             state.catalogs.push(roomRow.data.catalog);
-            const ordRow = (roomRows || []).find(r => r.id === "orders:" + roomRow.id.slice(5));
-            if (ordRow?.data?.orders) state.orders.push(...ordRow.data.orders);
+            if (isGlobalAdmin() || memberSlugs.includes(slug)) {
+              const ordRow = roomRows.find(r => r.id === "orders:" + slug);
+              if (ordRow?.data?.orders) state.orders.push(...ordRow.data.orders);
+            }
           }
         }
-        const uiRole = membership.role === "admin" ? "master_admin"
-          : membership.role === "staff_view_only" ? "staff_view_only"
-          : membership.role === "approver" ? "approver" : "buyer";
+        // Drop any saved cart lines for catalogs this account cannot order
+        // from (e.g. a previous sign-in on this browser, or view-only).
+        state.cart = (state.cart || []).filter(i => canOrderCatalog(i.catalogId));
+        const firstRole = memberSlugs.length ? membershipAccess().catalogRoles[memberSlugs[0]] : null;
+        const uiRole = isGlobalAdmin() ? "master_admin"
+          : master ? "master_viewer"
+          : firstRole === "admin" ? "catalog_admin"
+          : firstRole === "approver" ? "approver"
+          : firstRole === "view_only" ? "view_only" : "buyer";
         const firstCat = state.catalogs[0];
         state.users = [{
           id: email, email, name: membership.display_name, role: uiRole,
-          catalogId: (uiRole === "master_admin" || uiRole === "staff_view_only") ? "ALL" : (firstCat ? firstCat.id : null),
+          catalogId: master ? "ALL" : (firstCat ? firstCat.id : null),
           title: ""
         }];
         state.activeUserId = email;
         const pending = sessionStorage.getItem("pendingCatalogId");
-        if (pending && state.catalogs.some(c => c.id === pending)) {
-          state.activeCatalogId = pending;
+        const pendingCat = pending && state.catalogs.find(c => c.id === pending || slugForCatalog(c.id) === pending);
+        if (pendingCat) {
+          state.activeCatalogId = pendingCat.id;
           sessionStorage.removeItem("pendingCatalogId");
-        } else if (state.catalogs.length === 1) {
-          state.activeCatalogId = state.catalogs[0].id;
+        } else if (!master && state.catalogs.length === 1) {
+          state.activeCatalogId = state.catalogs[0].id; // straight into own catalog
+        } else if (!master && state.catalogs.length > 1) {
+          state.activeCatalogId = null; // "Your catalogs" picker
         } else if (!state.catalogs.some(c => c.id === state.activeCatalogId)) {
-          state.activeCatalogId = null;
+          state.activeCatalogId = null; // master console
         }
         cloudReady = true;
         renderApp();
@@ -332,34 +495,16 @@
       return state.users.find(u => u.id === state.activeUserId) || null;
     }
 
-    function isMasterAdmin(user = getActiveUser()) {
-      return !!user && user.role === "master_admin";
-    }
-
-    function canEditCatalog(user = getActiveUser()) {
-      // Sole Catalog Admin is Hannah Ewing (master_admin)
-      return isMasterAdmin(user);
-    }
-
-    function isViewOnlyStaff(user = getActiveUser()) {
-      return !!user && user.role === "staff_view_only";
-    }
-
-    function canApproveOrders(user = getActiveUser()) {
-      return !!user && (user.role === "master_admin" || user.role === "approver");
-    }
-
     function getAccessibleCatalogs(user = getActiveUser()) {
-      if (!user || user.role === "none") return [];
-      // state.catalogs only ever contains this account's room(s).
-      return state.catalogs;
+      if (!user || user.role === "none" || !membership) return [];
+      // state.catalogs only ever contains rooms this account may open;
+      // filter again by per-catalog role as a second line of defence.
+      return state.catalogs.filter(c => catalogRoleFor(c.id) !== null);
     }
 
     function getActiveCatalog() {
-      const accessible = getAccessibleCatalogs();
-      if (!accessible.length) return null;
-      const found = accessible.find(c => c.id === state.activeCatalogId);
-      return found || accessible[0];
+      if (!state.activeCatalogId) return null;
+      return getAccessibleCatalogs().find(c => c.id === state.activeCatalogId) || null;
     }
 
     function escapeHtml(str) {
@@ -979,19 +1124,18 @@
     // =========================================================================
     function handleBrandHomeClick() {
       const user = getActiveUser();
-      if (!user) return;
-      if (isMasterAdmin(user) || isViewOnlyStaff(user)) {
-        state.activeCatalogId = null;
-          saveState();
-        renderApp();
+      if (!user || user.role === "none") return;
+      if (hasMasterAccess()) {
+        state.activeCatalogId = null; // master console
       } else {
         const accessible = getAccessibleCatalogs(user);
-        if (accessible.length) {
-          state.activeCatalogId = accessible[0].id;
-              saveState();
-          renderApp();
-        }
+        // One catalog: stay in it. Several: back to the "Your catalogs"
+        // picker (only their own catalogs — never the master console).
+        state.activeCatalogId = accessible.length === 1 ? accessible[0].id : null;
       }
+      state.activeTab = "home";
+      saveState();
+      renderApp();
     }
 
     async function handleLoginFormSubmit(e) {
@@ -1028,7 +1172,7 @@
       const user = getActiveUser();
       const accessible = getAccessibleCatalogs(user);
       if (!accessible.some(c => c.id === catalogId)) {
-        alert("Access Denied: Your account is restricted to your organization's catalog.");
+        alert("Access denied: your account does not include that catalog.");
         return;
       }
       state.activeCatalogId = catalogId;
@@ -1047,10 +1191,12 @@
         return;
       }
 
-      const cartQty = state.cart.reduce((sum, i) => sum + i.qty, 0);
+      const cartQty = state.cart.filter(i => i.catalogId === state.activeCatalogId)
+        .reduce((sum, i) => sum + i.qty, 0);
+      const showCart = !!state.activeCatalogId && canOrderCatalog(state.activeCatalogId);
 
       container.innerHTML = `
-        ${state.activeCatalogId ? `
+        ${showCart ? `
           <button onclick="openCartModal()" class="relative bg-red-600 hover:bg-red-700 text-white px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 shadow transition">
             <span>🛒 Cart</span>
             <span class="bg-white text-slate-900 px-1.5 py-0.2 rounded-full font-black text-[11px]">${cartQty}</span>
@@ -1060,7 +1206,7 @@
         <div class="flex items-center gap-2 bg-slate-800/90 border border-slate-700 px-2.5 py-1 rounded-lg">
           <div class="text-right hidden sm:block">
             <div class="text-xs font-bold text-white leading-none">${escapeHtml(user.name)}</div>
-            <div class="text-[10px] text-slate-400 mt-0.5">${user.role === "master_admin" ? "Master Admin" : (user.role === "staff_view_only" ? "Staff View Only" : (user.role === "approver" ? "Order Approver" : "Standard Buyer"))}</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(currentRoleLabel())}</div>
           </div>
           <button onclick="logoutUser()" class="text-xs bg-slate-700 hover:bg-red-600 text-slate-200 hover:text-white px-2.5 py-1 rounded font-semibold transition">
             Sign Out
@@ -1090,6 +1236,7 @@
       root.setProperty("--brand2", (catalog && catalog.secondaryColor) || "#64748b");
     }
     function setCatalogBrandColor(catalogId, field, value) {
+      if (!canEditCatalog(catalogId)) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
       if (!catalog) return;
       catalog[field] = value;
@@ -1132,9 +1279,29 @@
         return;
       }
 
-      if (!state.activeCatalogId && (isMasterAdmin(user) || isViewOnlyStaff(user))) {
-        viewport.innerHTML = renderMasterAdminConsole();
-        return;
+      const accessible = getAccessibleCatalogs(user);
+      // A stale saved catalog this account cannot open never renders.
+      if (state.activeCatalogId && !accessible.some(c => c.id === state.activeCatalogId)) {
+        state.activeCatalogId = null;
+      }
+      if (!state.activeCatalogId) {
+        if (hasMasterAccess()) {
+          // Master console: global admin or `catalog` room only.
+          viewport.innerHTML = renderMasterAdminConsole();
+          return;
+        }
+        if (accessible.length > 1) {
+          viewport.innerHTML = renderYourCatalogsPicker(accessible);
+          return;
+        }
+        if (accessible.length === 1) {
+          state.activeCatalogId = accessible[0].id;
+          updateGlobalBranding();
+          renderHeaderControls();
+        } else {
+          viewport.innerHTML = `<div class="p-8 text-center text-slate-400">No catalog assigned to your account. Contact your catalog administrator.</div>`;
+          return;
+        }
       }
 
       const catalog = getActiveCatalog();
@@ -1144,6 +1311,37 @@
       }
 
       viewport.innerHTML = renderCatalogBookView(catalog);
+    }
+
+    // Catalog-only accounts with several catalogs: a simple picker of
+    // ONLY their own catalogs. No master console, no other companies.
+    function renderYourCatalogsPicker(catalogs) {
+      return `
+        <div class="max-w-3xl mx-auto space-y-5 py-4">
+          <div>
+            <h1 class="text-2xl font-black text-white">Your catalogs</h1>
+            <p class="text-sm text-slate-400 mt-1">Choose a catalog to open.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            ${catalogs.map(cat => `
+              <div class="bg-slate-900 border border-slate-700 rounded-2xl overflow-hidden shadow-xl">
+                <div class="h-2.5 w-full" style="background-color: ${cat.accentColor || '#334155'}"></div>
+                <div class="p-5 space-y-3">
+                  <div class="flex items-center gap-3">
+                    ${renderCatalogLogo(cat, "w-14 h-12")}
+                    <div class="min-w-0">
+                      <h2 class="text-lg font-black text-white truncate">${escapeHtml(cat.name)}</h2>
+                      <div class="text-xs text-slate-400">${escapeHtml(catalogRoleLabel(catalogRoleFor(cat.id)))}</div>
+                    </div>
+                  </div>
+                  ${cat.tagline ? `<p class="text-xs text-slate-300 leading-relaxed">${escapeHtml(cat.tagline)}</p>` : ""}
+                  <button onclick="openCatalogBook('${cat.id}')" class="w-full bg-red-600 hover:bg-red-700 text-white font-bold px-4 py-2.5 rounded-xl text-sm shadow transition">
+                    Open catalog &rarr;
+                  </button>
+                </div>
+              </div>`).join("")}
+          </div>
+        </div>`;
     }
 
     // =========================================================================
@@ -1180,11 +1378,12 @@
     }
 
     // =========================================================================
-    // 8. LAYER 1: MASTER ADMIN CONSOLE (HANNAH EWING + VIEW-ONLY STAFF)
+    // 8. LAYER 1: MASTER CATALOG CONSOLE (GLOBAL ADMIN + `catalog` ROOM ONLY)
     // =========================================================================
     function renderMasterAdminConsole() {
+      if (!hasMasterAccess()) return `<div class="p-8 text-center text-slate-400">No catalog assigned to your account. Contact your catalog administrator.</div>`;
       const user = getActiveUser();
-      const canEdit = canEditCatalog(user);
+      const canEdit = isMasterAdmin(); // console-wide actions: global admin only
       const pendingOrders = state.orders.filter(o => o.status === "Pending Approval").length;
       const totalSkus = state.catalogs.reduce((sum, c) => sum + c.signs.length, 0);
 
@@ -1195,7 +1394,7 @@
             <div>
               <div class="flex items-center gap-2">
                 <span class="px-2.5 py-0.5 rounded bg-red-600 text-white text-[11px] font-black uppercase tracking-wider">Master Console</span>
-                ${!canEdit ? `<span class="px-2.5 py-0.5 rounded bg-sky-900/80 border border-sky-700 text-sky-200 text-[11px] font-bold">Staff View-Only Mode</span>` : ""}
+                ${!canEdit ? `<span class="px-2.5 py-0.5 rounded bg-sky-900/80 border border-sky-700 text-sky-200 text-[11px] font-bold">Master View Only</span>` : ""}
               </div>
               <h1 class="text-2xl font-black text-white mt-1.5">Client Sign Catalog Books</h1>
               <p class="text-xs text-slate-400 mt-0.5">Manage multi-tenant client sign catalogs, scan multi-page brand PDFs, and review order routing.</p>
@@ -1213,9 +1412,10 @@
                   + New Catalog
                 </button>
               ` : ""}
+              ${(canEdit || explicitCatalogSlugs().length) ? `
               <button onclick="openGlobalOrdersModal()" class="bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-600 font-bold px-3.5 py-2.5 rounded-xl text-xs transition">
                 📬 Orders (${state.orders.length})
-              </button>
+              </button>` : ""}
             </div>
           </div>
 
@@ -1235,7 +1435,7 @@
             </div>
             <div class="bg-slate-900 border border-slate-700 rounded-xl p-4">
               <div class="text-xs text-slate-400">Catalog Admin Authority</div>
-              <div class="text-sm font-bold text-emerald-400 mt-2">Hannah Ewing (Sole Admin)</div>
+              <div class="text-sm font-bold text-emerald-400 mt-2">${canEdit ? "Master Admin" : "View all · edit only your catalogs"}</div>
             </div>
           </div>
 
@@ -1291,10 +1491,12 @@
                       <button onclick="openCatalogBook('${cat.id}')" class="bg-red-600 hover:bg-red-700 text-white font-bold px-3.5 py-2 rounded-lg text-xs transition shadow">
                         Open Catalog &rarr;
                       </button>
-                      ${canEdit ? `
+                      ${canEditCatalog(cat.id) ? `
                         <button onclick="openCatalogMetaEditorModal('${cat.id}')" class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-2.5 py-2 rounded-lg text-xs transition">
                           ✏️ Edit Client / Logo
                         </button>
+                      ` : ""}
+                      ${canEdit ? `
                         <button onclick="openPdfCatalogImporterModal('${cat.id}')" class="bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 font-semibold px-2.5 py-2 rounded-lg text-xs transition">
                           📄 Update via PDF
                         </button>
@@ -1339,7 +1541,7 @@
         </div>`;
     }
 
-    function renderCatalogLanding(catalog, catOrders, pendingCount) {
+    function renderCatalogLanding(catalog, catOrders, pendingCount, isReadOnly = false) {
       const brand = catalog.accentColor || "#334155";
       const brand2 = catalog.secondaryColor || "#64748b";
       const imgs = catalog.signs.filter(x => x.customImage).slice(0, 4);
@@ -1435,8 +1637,8 @@
             ${catalog.approverEmail ? ` Orders are approved by <strong>${escapeHtml(catalog.approverEmail)}</strong> before production.` : ""}
           </div>`}
           <div class="flex flex-wrap gap-3 mt-5">
-            <button onclick="setCatalogTab('signs')" class="px-5 py-2.5 rounded-xl font-black text-sm shadow" style="background:${brand};color:#fff">Start an Order →</button>
-            <button onclick="setCatalogTab('packages')" class="px-5 py-2.5 rounded-xl font-black text-sm border border-slate-600 text-slate-300">Shop Packages</button>
+            ${isReadOnly ? "" : `<button onclick="setCatalogTab('signs')" class="px-5 py-2.5 rounded-xl font-black text-sm shadow" style="background:${brand};color:#fff">Start an Order →</button>`}
+            <button onclick="setCatalogTab('packages')" class="px-5 py-2.5 rounded-xl font-black text-sm border border-slate-600 text-slate-300">${isReadOnly ? "View Packages" : "Shop Packages"}</button>
           </div>
         </div>
       </div>`;
@@ -1444,9 +1646,11 @@
 
     function renderCatalogBookView(catalog) {
       const user = getActiveUser();
-      const canEdit = canEditCatalog(user);
+      const canEdit = canEditCatalog(catalog.id);
       const editMode = canEdit;
-      const isReadOnly = isViewOnlyStaff(user);
+      const isReadOnly = isViewOnlyStaff(catalog.id);
+      const master = hasMasterAccess();
+      const multiCatalog = !master && getAccessibleCatalogs(user).length > 1;
       const catOrders = state.orders.filter(o => o.catalogId === catalog.id);
       const pendingCount = catOrders.filter(o => o.status === "Pending Approval").length;
 
@@ -1460,12 +1664,16 @@
 
       return `
         <div class="space-y-6">
-          <!-- Back Breadcrumb for Master Admin / Staff -->
-          ${(isMasterAdmin(user) || isViewOnlyStaff(user)) ? `
+          <!-- Back breadcrumb: master console only with master access;
+               catalog-only multi-catalog users go back to their picker;
+               single-catalog users get no breadcrumb. Edit toolbar is
+               per-catalog (@admin or global admin). -->
+          ${(master || multiCatalog || canEdit) ? `
             <div class="flex flex-wrap items-center justify-between gap-2">
+              ${(master || multiCatalog) ? `
               <button onclick="handleBrandHomeClick()" class="text-xs font-bold text-slate-300 hover:text-white flex items-center gap-1.5 bg-slate-900 border border-slate-700 px-3 py-1.5 rounded-lg transition">
-                &larr; Back to Master Admin Console
-              </button>
+                &larr; ${master ? "Back to Master Catalog" : "Back to Your catalogs"}
+              </button>` : "<span></span>"}
               ${canEdit ? `
                 <div class="flex flex-wrap items-center gap-2">
                   <button onclick="openSignEditorModal('${catalog.id}', null)" class="bg-slate-900 hover:bg-slate-800 text-white border border-slate-700 font-bold px-3 py-1.5 rounded-lg text-xs transition">
@@ -1480,10 +1688,11 @@
                     <input type="color" value="${catalog.accentColor || '#334155'}" onchange="setCatalogBrandColor('${catalog.id}', 'accentColor', this.value)" class="w-6 h-6 rounded cursor-pointer bg-transparent border-0 p-0" title="Primary brand color" />
                     <input type="color" value="${catalog.secondaryColor || '#64748b'}" onchange="setCatalogBrandColor('${catalog.id}', 'secondaryColor', this.value)" class="w-6 h-6 rounded cursor-pointer bg-transparent border-0 p-0" title="Secondary brand color" />
                   </span>
+                  ${isMasterAdmin() ? `
                   <button onclick="openClientUsersModal('${catalog.id}')" class="bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700 font-bold px-3 py-1.5 rounded-lg text-xs transition">
                     👤 Client Users &amp; Approvers
-                  </button>
-                  ${catalog.id === "cat-amking" ? `
+                  </button>` : ""}
+                  ${isMasterAdmin() && catalog.id === "cat-amking" ? `
                     <button onclick="openPdfCatalogImporterModal('cat-amking')" class="bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 font-bold px-3 py-1.5 rounded-lg text-xs transition">
                       📄 Sync Exact A M King PDF Images
                     </button>
@@ -1553,7 +1762,7 @@
 
 
           <!-- TAB 0: LANDING PAGE / MAIN MENU -->
-          ${state.activeTab === "home" ? renderCatalogLanding(catalog, catOrders, pendingCount) : ""}
+          ${state.activeTab === "home" ? renderCatalogLanding(catalog, catOrders, pendingCount, isReadOnly) : ""}
           <!-- TAB 1: SIGN PACKAGES -->
           ${state.activeTab === "packages" ? `
             <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1790,8 +1999,6 @@
     }
 
     function renderOrdersListSection(ordersList) {
-      const user = getActiveUser();
-      const approverAllowed = canApproveOrders(user);
 
       if (!ordersList.length) {
         return `<div class="bg-slate-900 border border-slate-700 rounded-2xl p-8 text-center text-sm text-slate-400">No sign orders submitted yet for this catalog.</div>`;
@@ -1841,7 +2048,7 @@
                     ✉️ Inspect Order Request Email &amp; Action Links
                   </button>
 
-                  ${approverAllowed ? `
+                  ${canApproveOrders(ord.catalogId) ? `
                     <div class="flex flex-wrap items-center gap-2">
                       <button onclick="approveOrderAndSendToFastsigns('${ord.id}')" class="bg-emerald-600 hover:bg-emerald-500 text-white px-3.5 py-1.5 rounded-lg text-xs font-bold shadow transition">
                         ✓ Approve: Send for Production
@@ -1888,6 +2095,7 @@
     let activePackageDraft = null;
 
     function openPackageCustomizerModal(catalogId, packageId) {
+      if (catalogRoleFor(catalogId) === null) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
       const pkg = catalog?.packages.find(p => p.id === packageId);
       if (!catalog || !pkg) return;
@@ -1913,7 +2121,7 @@
     function renderPackageCustomizerModal() {
       const catalog = state.catalogs.find(c => c.id === activePackageDraft.catalogId);
       const pkg = catalog.packages.find(p => p.id === activePackageDraft.packageId);
-      const isReadOnly = isViewOnlyStaff();
+      const isReadOnly = !canOrderCatalog(catalog.id);
 
       let rawSubtotal = 0;
       activePackageDraft.items.forEach(it => {
@@ -2044,12 +2252,13 @@
     }
 
     function updatePackageDraftItem(idx, field, val) {
-      if (!activePackageDraft) return;
+      if (!activePackageDraft || !canOrderCatalog(activePackageDraft.catalogId)) return;
       activePackageDraft.items[idx][field] = val;
       renderPackageCustomizerModal();
     }
 
     function commitPackageToCart() {
+      if (!activePackageDraft || !canOrderCatalog(activePackageDraft.catalogId)) return;
       const catalog = state.catalogs.find(c => c.id === activePackageDraft.catalogId);
       const pkg = catalog.packages.find(p => p.id === activePackageDraft.packageId);
       const discountMult = 1 - ((pkg.discountPct || 0) / 100);
@@ -2090,6 +2299,7 @@
     let lightboxCustomText = "";
 
     function openSignLightbox(catalogId, signId, customText = "", imageIndex = 0) {
+      if (catalogRoleFor(catalogId) === null) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
       const sign = catalog?.signs.find(s => s.id === signId);
       if (!sign) return;
@@ -2143,7 +2353,7 @@
             </div>
           </div>` : ""}
 
-          ${canEditCatalog() ? `
+          ${canEditCatalog(lightboxCatalogId) ? `
           <div class="max-w-5xl w-full mx-auto bg-slate-900 border-x border-slate-700 px-5 py-3 flex flex-wrap items-center gap-2 text-xs">
             <strong class="text-amber-300 mr-1">Image manager</strong>
             <label class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold px-3 py-1.5 rounded-lg cursor-pointer">
@@ -2186,7 +2396,7 @@
     }
 
     async function addLightboxGalleryImages(e) {
-      if (!canEditCatalog() || !lightboxSign) return;
+      if (!canEditCatalog(lightboxCatalogId) || !lightboxSign) return;
       const files = Array.from(e.target.files || []);
       if (!files.length) return;
       const status = document.getElementById("lightboxImageStatus");
@@ -2217,7 +2427,7 @@
     }
 
     function makeLightboxImageMain() {
-      if (!canEditCatalog() || !lightboxSign || lightboxIndex <= 0) return;
+      if (!canEditCatalog(lightboxCatalogId) || !lightboxSign || lightboxIndex <= 0) return;
       const gallery = normalizeGalleryImages(lightboxSign);
       const selected = gallery[lightboxIndex - 1];
       if (!selected) return;
@@ -2238,7 +2448,7 @@
     }
 
     function removeLightboxImage() {
-      if (!canEditCatalog() || !lightboxSign || !lightboxImages[lightboxIndex]) return;
+      if (!canEditCatalog(lightboxCatalogId) || !lightboxSign || !lightboxImages[lightboxIndex]) return;
       const label = lightboxIndex === 0 ? "the main image" : "this gallery image";
       if (!confirm("Remove " + label + " from this sign?")) return;
       const before = JSON.stringify({ customImage: lightboxSign.customImage, galleryImages: lightboxSign.galleryImages || [] });
@@ -2278,10 +2488,11 @@
     // 12. SINGLE SIGN CONFIGURATOR MODAL
     // =========================================================================
     function openSingleSignModal(catalogId, signId) {
+      if (catalogRoleFor(catalogId) === null) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
       const sign = catalog?.signs.find(s => s.id === signId);
       if (!sign) return;
-      const isReadOnly = isViewOnlyStaff();
+      const isReadOnly = !canOrderCatalog(catalogId);
 
       const modal = document.getElementById("modalRoot");
       modal.classList.remove("hidden");
@@ -2383,6 +2594,7 @@
     }
 
     function addSingleSignToCart(catalogId, signId) {
+      if (!canOrderCatalog(catalogId)) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
       const sign = catalog?.signs.find(s => s.id === signId);
       if (!sign) return;
@@ -2416,7 +2628,9 @@
     function openCartModal() {
       const catalog = getActiveCatalog();
       const user = getActiveUser();
-      const total = state.cart.reduce((s, i) => s + i.unitPrice * i.qty, 0);
+      if (!catalog || !user || !canOrderCatalog(catalog.id)) return; // view-only: no cart
+      const cartLines = state.cart.map((item, i) => ({ item, i })).filter(x => x.item.catalogId === catalog.id);
+      const total = cartLines.reduce((sum, x) => sum + x.item.unitPrice * x.item.qty, 0);
 
       const modal = document.getElementById("modalRoot");
       modal.classList.remove("hidden");
@@ -2432,11 +2646,11 @@
             </div>
 
             <div class="p-6 overflow-y-auto custom-scroll space-y-5 flex-1">
-              ${state.cart.length === 0 ? `
+              ${cartLines.length === 0 ? `
                 <div class="text-center py-8 text-sm text-slate-400">Your requisition cart is empty. Add packages or individual signs first.</div>
               ` : `
                 <div class="space-y-2">
-                  ${state.cart.map((item, i) => `
+                  ${cartLines.map(({ item, i }) => `
                     <div class="flex items-center justify-between gap-3 bg-slate-800 border border-slate-700 rounded-xl p-3 text-xs">
                       <div>
                         <div class="font-bold text-white">${item.qty}x ${escapeHtml(item.title)}</div>
@@ -2504,7 +2718,7 @@
               <div class="text-base font-black text-white font-mono">Total: $${total.toFixed(2)}</div>
               <div class="flex items-center gap-2">
                 <button onclick="closeModal()" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold">Close</button>
-                ${state.cart.length > 0 ? `
+                ${cartLines.length > 0 ? `
                   <button type="submit" form="orderSubmitForm" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg">
                     ✉️ Submit Order Request to Approver
                   </button>
@@ -2517,6 +2731,8 @@
     }
 
     function removeCartItem(index) {
+      const item = state.cart[index];
+      if (!item || !canOrderCatalog(item.catalogId)) return;
       state.cart.splice(index, 1);
       saveState();
       renderHeaderControls();
@@ -2526,11 +2742,14 @@
     function submitCartOrder(e) {
       e.preventDefault();
       const user = getActiveUser();
-      if (!user || user.role === "none" || isViewOnlyStaff(user)) return;
       const catalog = getActiveCatalog();
-      if (!catalog || !state.cart.length) return;
+      // Buyer/approver/admin of THIS catalog only; view-only never orders,
+      // and an order only ever contains this catalog's cart lines.
+      if (!user || user.role === "none" || !catalog || !canOrderCatalog(catalog.id)) return;
+      const items = state.cart.filter(i => i.catalogId === catalog.id);
+      if (!items.length) return;
 
-      const total = state.cart.reduce((s, i) => s + i.unitPrice * i.qty, 0);
+      const total = items.reduce((sum, i) => sum + i.unitPrice * i.qty, 0);
       const newOrder = {
         id: "ORD-2026-" + Math.floor(100 + Math.random() * 900),
         catalogId: catalog.id,
@@ -2547,12 +2766,12 @@
         status: "Pending Approval",
         approverComment: "",
         createdAt: new Date().toLocaleString(),
-        items: structuredClone(state.cart),
+        items: structuredClone(items),
         total
       };
 
       state.orders.unshift(newOrder);
-      state.cart = [];
+      state.cart = state.cart.filter(i => i.catalogId !== catalog.id);
       state.activeTab = "orders";
       saveState();
       renderApp();
@@ -2598,6 +2817,7 @@
             <div class="p-6 space-y-4 max-h-[80vh] overflow-y-auto custom-scroll">
               <div class="bg-slate-950 border border-slate-700 rounded-xl p-4 font-mono text-[11px] text-slate-300 whitespace-pre-wrap leading-relaxed">${escapeHtml(payloads.requestEmailText)}</div>
 
+              ${canApproveOrders(ord.catalogId) ? `
               <div class="bg-slate-800/80 border border-slate-700 rounded-xl p-4 space-y-2.5">
                 <div class="text-xs font-bold text-white">Interactive Approver Action Buttons (Embedded in Email):</div>
                 <div class="flex flex-wrap gap-3">
@@ -2608,7 +2828,7 @@
                     ✕ Denied: Reply to ${escapeHtml(ord.requesterName)}
                   </button>
                 </div>
-              </div>
+              </div>` : ""}
             </div>
 
             <div class="px-6 py-3.5 bg-slate-950 border-t border-slate-800 flex justify-between items-center">
@@ -2623,9 +2843,8 @@
     }
 
     function approveOrderAndSendToFastsigns(orderId) {
-      if (!canApproveOrders()) return;
       const ord = state.orders.find(o => o.id === orderId);
-      if (!ord) return;
+      if (!ord || !canApproveOrders(ord.catalogId)) return;
       ord.status = "Approved & Sent for Production";
       saveState();
       renderApp();
@@ -2635,7 +2854,7 @@
 
     function openDenyOrderModal(orderId) {
       const ord = state.orders.find(o => o.id === orderId);
-      if (!ord) return;
+      if (!ord || !canApproveOrders(ord.catalogId)) return;
 
       const modal = document.getElementById("modalRoot");
       modal.classList.remove("hidden");
@@ -2657,9 +2876,8 @@
     }
 
     function confirmDenyOrder(orderId) {
-      if (!canApproveOrders()) return;
       const ord = state.orders.find(o => o.id === orderId);
-      if (!ord) return;
+      if (!ord || !canApproveOrders(ord.catalogId)) return;
       ord.status = "Denied";
       ord.approverComment = document.getElementById("denyCommentBox").value.trim();
       saveState();
@@ -2670,13 +2888,14 @@
     }
 
     function openGlobalOrdersModal() {
+      if (!hasMasterAccess()) return; // master console only
       const modal = document.getElementById("modalRoot");
       modal.classList.remove("hidden");
       modal.innerHTML = `
         <div class="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
             <div class="px-6 py-4 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-              <h3 class="text-base font-black text-white">All Client Portal Orders &amp; Approval Routing</h3>
+              <h3 class="text-base font-black text-white">Catalog Orders &amp; Approval Routing</h3>
               <button onclick="closeModal()" class="text-slate-400 hover:text-white text-xl">&times;</button>
             </div>
             <div class="p-6 overflow-y-auto custom-scroll flex-1">
@@ -2702,9 +2921,14 @@
             </div>
             <p class="text-sm text-slate-300 leading-relaxed">
               Catalog access is managed in <strong>Mission Control &rarr; HQ &rarr; Users &amp; permissions</strong>.
-              Each person's rooms decide which catalog they can open (for example
-              <span class="font-mono text-amber-300">catalog:amking</span>), and their role decides
-              buyer vs. approver. People sign in here with an emailed sign-in link — no passcodes.
+              A room like <span class="font-mono text-amber-300">catalog:amking@user</span> checks a person into
+              that one catalog only, as <span class="font-mono text-amber-300">user</span> (buyer),
+              <span class="font-mono text-amber-300">view_only</span>, <span class="font-mono text-amber-300">approver</span>,
+              or <span class="font-mono text-amber-300">admin</span> (edits that catalog). Catalog users never see
+              the master catalog. Only the <span class="font-mono text-amber-300">catalog</span> room (or a global
+              admin) opens the master catalog, and it is view-only unless the person also holds
+              <span class="font-mono text-amber-300">catalog:&lt;slug&gt;@admin</span>. People sign in here with an
+              emailed sign-in link — no passcodes.
             </p>
             <button onclick="closeModal()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2.5 rounded-lg text-sm transition">Close</button>
           </div>
@@ -2714,7 +2938,7 @@
     function openClientUsersModal(catalogId) { if (isMasterAdmin()) openAccessInfoModal("Client Catalog Access"); }
 
     function openCatalogMetaEditorModal(catalogId) {
-      if (!isMasterAdmin()) return;
+      if (!canEditCatalog(catalogId)) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
       if (!catalog) return;
       const effectiveLogo = catalog.logoImage || catalogLogoPublicUrl(catalog.id);
@@ -2855,6 +3079,7 @@
 
     async function saveCatalogMeta(e, catalogId) {
       e.preventDefault();
+      if (!canEditCatalog(catalogId)) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
       if (!catalog) return;
       const previous = {
@@ -2933,8 +3158,9 @@
     }
 
     function openSignEditorModal(catalogId, signId = null) {
-      if (!isMasterAdmin()) return;
+      if (!canEditCatalog(catalogId)) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
+      if (!catalog) return;
       const existing = signId ? catalog.signs.find(s => s.id === signId) : null;
       editorGalleryImages = normalizeGalleryImages(existing || {});
       const catalogCategories = [];
@@ -3331,6 +3557,7 @@ function buildProductDraft(raw) {
 
     function saveSignRecord(e, catalogId, signId) {
       e.preventDefault();
+      if (!canEditCatalog(catalogId)) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
       if (!catalog) return;
 
@@ -3385,8 +3612,9 @@ function buildProductDraft(raw) {
     }
 
     function openPackageEditorModal(catalogId, packageId = null) {
-      if (!isMasterAdmin()) return;
+      if (!canEditCatalog(catalogId)) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
+      if (!catalog) return;
       const existing = packageId ? catalog.packages.find(p => p.id === packageId) : null;
 
       const modal = document.getElementById("modalRoot");
@@ -3447,6 +3675,7 @@ function buildProductDraft(raw) {
 
     function savePackageRecord(e, catalogId, packageId) {
       e.preventDefault();
+      if (!canEditCatalog(catalogId)) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
       if (!catalog) return;
 
@@ -3532,6 +3761,7 @@ function buildProductDraft(raw) {
 
     function createNewCatalog(e) {
       e.preventDefault();
+      if (!isMasterAdmin()) return;
       const name = document.getElementById("ncName").value.trim();
       const domain = document.getElementById("ncDomain").value.trim();
       const approverEmail = document.getElementById("ncApprover").value.trim();
@@ -3634,6 +3864,7 @@ function buildProductDraft(raw) {
     }
 
     async function runMultiPagePdfAgent(e) {
+      if (!isMasterAdmin()) return;
       const file = e.target.files?.[0];
       if (!file) return;
       const statusEl = document.getElementById("pdfScanStatus");
@@ -3757,6 +3988,7 @@ function buildProductDraft(raw) {
     }
 
     function publishScannedPdfItems() {
+      if (!isMasterAdmin()) return;
       const targetId = document.getElementById("pdfTargetCatalog").value;
       const strategy = document.getElementById("pdfMergeStrategy").value;
       let catalog = null;
