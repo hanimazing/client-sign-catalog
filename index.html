@@ -3240,6 +3240,11 @@
                 <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg bg-slate-800 text-slate-300 font-bold">Cancel</button>
                 <button type="submit" class="px-4 py-2 rounded-lg bg-amber-500 text-slate-950 font-bold">Save Sign SKU</button>
               </div>
+              ${existing ? `
+              <div class="border-t border-slate-800 pt-3 mt-1">
+                <button type="button" id="seDeleteSign" onclick="deleteSignRecord('${catalog.id}', '${existing.id}')" style="background:#dc2626;color:#ffffff" class="w-full px-4 py-2.5 rounded-lg font-black transition hover:brightness-110">🗑 Delete Sign</button>
+                <p class="text-slate-500 mt-1.5 text-center">Removes this sign from the ${escapeHtml(catalog.name)} catalog for good.</p>
+              </div>` : ""}
             </form>
           </div>
         </div>
@@ -3607,6 +3612,66 @@ function buildProductDraft(raw) {
       }
 
       if (!saveState()) return; // keep editor open so the edit is not lost
+      closeModal();
+      renderApp();
+    }
+
+    // Delete a sign from its catalog room. Admin/catalog-admin only (the
+    // editor itself is already gated by canEditCatalog; re-checked here).
+    // The room row is written and re-read before success is claimed; on
+    // any failure the sign is restored and the editor stays open.
+    async function deleteSignRecord(catalogId, signId) {
+      if (!canEditCatalog(catalogId)) return;
+      const catalog = state.catalogs.find(c => c.id === catalogId);
+      const sign = catalog?.signs.find(s => s.id === signId);
+      if (!catalog || !sign) return;
+      if (!confirm(`Delete "${sign.name}" from the ${catalog.name} catalog? This can't be undone.`)) return;
+
+      const btn = document.getElementById("seDeleteSign");
+      if (btn) { btn.disabled = true; btn.textContent = "Deleting…"; }
+
+      const prevSigns = catalog.signs;
+      const prevPackageItems = (catalog.packages || []).map(p => p.items);
+      const prevCart = state.cart;
+      catalog.signs = catalog.signs.filter(s => s.id !== signId);
+      (catalog.packages || []).forEach(p => { p.items = (p.items || []).filter(i => i.signId !== signId); });
+      state.cart = (state.cart || []).filter(i => i.signId !== signId);
+
+      const rollback = (msg) => {
+        catalog.signs = prevSigns;
+        (catalog.packages || []).forEach((p, i) => { p.items = prevPackageItems[i]; });
+        state.cart = prevCart;
+        if (btn) { btn.disabled = false; btn.textContent = "🗑 Delete Sign"; }
+        cloudStatus("☁ Delete failed — sign kept");
+        alert(msg);
+      };
+
+      if (!cloudClient || !cloudUser || !membership) {
+        rollback("Couldn't delete — you're not signed in, so nothing was changed.");
+        return;
+      }
+      clearTimeout(cloudTimer);
+      cloudStatus("☁ Deleting…");
+      const slug = slugForCatalog(catalog.id);
+      const { error } = await cloudClient.from("catalog_state").upsert({
+        id: "room:" + slug, data: { catalog }, updated_at: new Date().toISOString(), updated_by: cloudUser.email
+      });
+      if (error) {
+        console.warn("Delete sign save failed:", error);
+        rollback("Couldn't delete \"" + sign.name + "\" — the save didn't go through, so the sign is still in the catalog. Check your connection and try again.");
+        return;
+      }
+      // Prove persistence: re-read the room row and confirm the sign is gone.
+      const { data: rows, error: vErr } = await cloudClient.from("catalog_state")
+        .select("id,data").eq("id", "room:" + slug);
+      const savedSigns = rows?.[0]?.data?.catalog?.signs || null;
+      if (vErr || !savedSigns || savedSigns.some(s => s.id === signId)) {
+        console.warn("Delete sign verify failed:", vErr);
+        rollback("Couldn't confirm \"" + sign.name + "\" was deleted, so it's been kept in the catalog. Check your connection and try again.");
+        return;
+      }
+      saveState(); // persist cart/prefs; room row already written + verified
+      cloudStatus("☁ Saved ✓");
       closeModal();
       renderApp();
     }
