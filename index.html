@@ -3711,6 +3711,12 @@
 
               <p class="text-xs text-slate-300 leading-relaxed">${escapeHtml(sign.description)}</p>
 
+              ${sign.materialsSpecs ? `
+                <div class="bg-slate-800/60 border border-slate-700 rounded-lg p-3">
+                  <div class="text-[11px] font-bold uppercase tracking-wider text-amber-400 mb-1">Materials &amp; Specs</div>
+                  <p class="text-xs text-slate-200 leading-relaxed whitespace-pre-line">${escapeHtml(sign.materialsSpecs)}</p>
+                </div>` : ""}
+
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 <div>
                   <label class="block text-slate-300 font-semibold mb-1">Size Option</label>
@@ -4599,8 +4605,9 @@
               </div>
               <div class="bg-slate-800/60 border border-dashed border-amber-500/50 rounded-lg p-3 space-y-2">
                 <button type="button" onclick="document.getElementById('seProductFiles').click()" class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold">Add product files</button>
+                <p class="text-amber-200/90">Tip: upload the work order or proof and we’ll fill in the description, sizes, materials &amp; specs for you.</p>
                 <input type="file" id="seProductFiles" multiple accept="application/pdf,image/*,.txt,.csv" onchange="handleProductFiles(event)" class="hidden" />
-                <p class="text-slate-400">Upload the product work order and proof to auto-generate the description and sizes. Reference only — these files are not saved, not shown in the catalog, and are never used as the sign image.</p>
+                <p class="text-slate-400">Reference only — these files are not saved, not shown in the catalog, and are never used as the sign image. Anything you’ve already typed stays put; uploads only fill empty fields.</p>
                 <p id="seProductFilesStatus" class="text-amber-300"></p>
               </div>
               <div class="bg-slate-800/60 border border-slate-700 rounded-lg p-3 space-y-2">
@@ -4620,6 +4627,11 @@
                   <label class="block text-slate-300 mb-1">Base Price ($)</label>
                   <input type="number" id="seBasePrice" required value="${existing?.substrates?.[0]?.price ?? 150}" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-amber-300 font-mono font-bold" />
                 </div>
+              </div>
+              <div>
+                <label class="block text-slate-300 mb-1">Materials &amp; Specs</label>
+                <textarea id="seMaterialsSpecs" rows="4" placeholder="One per line — e.g. Material: 3mm ACM&#10;Sides: Double-sided&#10;Hardware / mounting: Posts" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white">${escapeHtml(existing?.materialsSpecs || "")}</textarea>
+                <p class="text-slate-500 mt-1">Shown to customers in the sign’s Materials &amp; Specs section. “Add product files” above can fill this in from a work order or proof.</p>
               </div>
               <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg bg-slate-800 text-slate-300 font-bold">Cancel</button>
@@ -4746,7 +4758,7 @@
     }
 
 // ===== Add product files (reference only) =====
-// Files are read in the browser only to draft the description + spec list.
+// Files are read in the browser only to draft the description, sizes, and\n// materials & specs.
 // They are never saved to the product, never shown in the catalog, and never
 // used as the sign image. The only sign image is the manually uploaded one.
 
@@ -4756,29 +4768,47 @@ async function handleProductFiles(e) {
   if (!files.length) return;
   if (status) status.textContent = "Reading " + files.length + " product file(s)…";
   let text = "";
+  const unreadable = [];
   for (const file of files) {
     try {
+      let fileText = "";
       if (file.type === "application/pdf" || /\.pdf$/i.test(file.name)) {
-        text += "\n" + await extractPdfText(file);
+        fileText = await extractPdfText(file);
       } else if (file.type.startsWith("text/") || /\.(txt|csv)$/i.test(file.name)) {
-        text += "\n" + await file.text();
+        fileText = await file.text();
+      }
+      // Image proofs and scanned PDFs have no text layer to read.
+      if (fileText.replace(/\s+/g, " ").trim().length < 40) {
+        unreadable.push(file.name);
       } else {
-        // Image proof: no text layer to read. Filename only; image is NOT used.
-        text += "\n" + file.name.replace(/[_-]+/g, " ");
+        text += "\n" + fileText;
       }
     } catch (err) {
-      if (status) status.textContent = "Could not read " + file.name + ": " + err.message;
+      unreadable.push(file.name);
     }
   }
   const draft = buildProductDraft(text);
-  const descEl = document.getElementById("seDesc");
-  const sizesEl = document.getElementById("seSizes");
-  const nameEl = document.getElementById("seName");
-  if (descEl && draft.description) descEl.value = draft.description;
-  if (sizesEl && draft.sizes.length) sizesEl.value = draft.sizes.join(", ");
-  if (nameEl && !nameEl.value.trim() && draft.name) nameEl.value = draft.name;
-  if (status) status.textContent =
-    "Draft generated from " + files.length + " reference file(s). Files are not saved or shown — review and edit before saving.";
+  const filled = [], kept = [];
+  const fillIfEmpty = (id, value, label, replaceValues = []) => {
+    const el = document.getElementById(id);
+    if (!el || !value) return;
+    const current = el.value.trim();
+    if (!current || replaceValues.includes(current)) { el.value = value; filled.push(label); }
+    else kept.push(label);
+  };
+  fillIfEmpty("seDesc", draft.description, "description");
+  fillIfEmpty("seSizes", draft.sizes.join(", "), "sizes", ["2'x4', 4'x8'"]);
+  fillIfEmpty("seMaterialsSpecs", draft.specs.join("\n"), "materials & specs");
+  fillIfEmpty("seName", draft.name, "name");
+  if (status) {
+    const parts = [];
+    if (filled.length) parts.push("Filled in " + filled.join(", ") + " from " + files.length + " reference file(s).");
+    if (kept.length) parts.push("Left your " + kept.join(", ") + " as typed.");
+    if (!filled.length && !kept.length) parts.push("No description, sizes, or materials & specs found in those file(s) — nothing filled in.");
+    if (unreadable.length) parts.push("Couldn’t read text from " + unreadable.join(", ") + " (scanned or image file) — nothing was taken from it.");
+    parts.push("Files are not saved or shown — review and edit before saving.");
+    status.textContent = parts.join(" ");
+  }
   e.target.value = ""; // drop the file selection; nothing is retained
 }
 
@@ -4800,7 +4830,8 @@ function buildProductDraft(raw) {
   // Scrub anything that must never reach the catalog: internal system names,
   // job/order numbers, emails, phones, and money amounts.
   let text = (" " + (raw || "") + " ")
-    .replace(/\bI-(CH|SC)-\d+(-\d+)?\b/gi, " ")
+    .replace(/\b[EI]-(CH|SC)-\d+(-\d+)?\b/gi, " ")
+    .replace(/\b(fastsigns|corebridge)\b/gi, " ")
     .replace(/\b[\w.+-]+@[\w-]+\.[\w.]+\b/g, " ")
     .replace(/\b\d{3}[-.]\d{3}[-.]\d{4}\b/g, " ")
     .replace(/\$\s?[\d,]+(\.\d{2})?/g, " ")
@@ -4811,6 +4842,13 @@ function buildProductDraft(raw) {
 
   // Sizes: 24" x 36", 4' x 8', 18 x 24 in, etc.
   const sizeSet = new Set();
+  // Prefer finished-size callouts (18"w x 12"h) over incidental dimensions.
+  const finishedRe = /(\d+(?:\.\d+)?)\s*(['"″])\s*w\s*[x×]\s*(\d+(?:\.\d+)?)\s*(['"″])\s*h/gi;
+  let fm;
+  while ((fm = finishedRe.exec(text)) && sizeSet.size < 6) {
+    if (/parent size:\s*$/i.test(text.slice(Math.max(0, fm.index - 20), fm.index))) continue;
+    sizeSet.add(fm[1] + fm[2] + " x " + fm[3] + fm[4]);
+  }
   const sizeRe = /(\d+(?:\.\d+)?)\s*(['"″]|in\.?|ft\.?)?\s*[x×]\s*(\d+(?:\.\d+)?)\s*(['"″]|in\.?|ft\.?)?/gi;
   let m;
   while ((m = sizeRe.exec(text)) && sizeSet.size < 6) {
@@ -4831,6 +4869,11 @@ function buildProductDraft(raw) {
     [/acrylic/i, "Acrylic"],
     [/polycarbonate|lexan/i, "Polycarbonate"],
     [/foam ?board|gator ?board/i, "Foam board"],
+    [/ultra ?board/i, "Ultraboard"],
+    [/channel letters?/i, "Channel letters"],
+    [/dimensional letters?/i, "Dimensional letters"],
+    [/frosted (vinyl|film)/i, "Frosted vinyl"],
+    [/window (vinyl|graphics|perf(orated)?)/i, "Window vinyl"],
     [/\bmdo\b/i, "MDO"],
     [/aluminum(?! composite)/i, "Aluminum"],
     [/reflective/i, "Reflective vinyl"],
@@ -4840,7 +4883,8 @@ function buildProductDraft(raw) {
   for (const [re, label] of materials) {
     const mm = text.match(re);
     if (mm && !foundMats.includes(label)) {
-      const thick = (mm[0].match(/\d+(?:\.\d+)?\s*(mm|oz\.?)/i) || [])[0];
+      const thick = (mm[0].match(/\d+(?:\.\d+)?\s*(mm|oz\.?)/i) || [])[0]
+        || (text.match(new RegExp("(\\d+/\\d+\\s*[\"″]|\\.\\d+\\s*[\"″]?)\\s*(?:white\\s+|black\\s+)?" + mm[0].trim().split(/\s+/).pop(), "i")) || [])[1];
       foundMats.push(thick ? label + " (" + thick.replace(/\s+/g, "") + ")" : label);
     }
   }
@@ -4858,6 +4902,9 @@ function buildProductDraft(raw) {
   if (/die[- ]cut|contour cut|custom shape/i.test(text)) finish.push("Die-cut / custom shape");
   if (/rounded corners/i.test(text)) finish.push("Rounded corners");
   if (/hem(med|s)?\b/i.test(text)) finish.push("Hemmed edges");
+  if (/flatbed/i.test(text)) finish.push("Flatbed printed");
+  if (/matte laminate/i.test(text)) finish.push("Matte laminate");
+  if (/gloss laminate/i.test(text)) finish.push("Gloss laminate");
   add("Print / finish", finish.join(", "));
 
   // Hardware / mounting
@@ -4869,7 +4916,13 @@ function buildProductDraft(raw) {
   if (/bracket/i.test(text)) hw.push("Mounting brackets");
   if (/standoff/i.test(text)) hw.push("Standoffs");
   if (/a[- ]frame|signicade|sandwich board/i.test(text)) hw.push("A-frame stand");
+  if (/wall[- ]mount|mounted (directly )?to (the )?wall|direct[- ]to[- ]wall/i.test(text)) hw.push("Wall-mounted");
+  if (/\bvhb\b|foam tape|banner tape/i.test(text)) hw.push("VHB / tape mount");
+  if (/hanging|blade sign/i.test(text)) hw.push("Hanging / blade mount");
   add("Hardware / mounting", hw.join(", "));
+
+  if (/non[- ]illuminated|not illuminated/i.test(text)) add("Illumination", "Non-illuminated");
+  else if (/\bled\b[^.]{0,30}(illuminat|lit|light)|illuminated|back[- ]?lit|front[- ]?lit|halo[- ]?lit/i.test(text)) add("Illumination", "Illuminated");
 
   if (/indoor|interior/i.test(text) && !/outdoor|exterior/i.test(text)) add("Use", "Indoor");
   else if (/outdoor|exterior/i.test(text) && !/indoor|interior/i.test(text)) add("Use", "Outdoor");
@@ -4911,6 +4964,7 @@ function buildProductDraft(raw) {
       const customImage = document.getElementById("seCustomImg").value;
       const sizes = document.getElementById("seSizes").value.split(",").map(s => s.trim()).filter(Boolean);
       const basePrice = Number(document.getElementById("seBasePrice").value) || 0;
+      const materialsSpecs = document.getElementById("seMaterialsSpecs")?.value.trim() || "";
 
       if (signId) {
         const existing = catalog.signs.find(s => s.id === signId);
@@ -4922,6 +4976,7 @@ function buildProductDraft(raw) {
           existing.customImage = customImage;
           existing.galleryImages = editorGalleryImages;
           existing.sizes = sizes;
+          existing.materialsSpecs = materialsSpecs;
           if (existing.substrates && existing.substrates[0]) {
             existing.substrates[0].price = basePrice;
           }
@@ -4942,7 +4997,8 @@ function buildProductDraft(raw) {
           addOns: [{ name: "Pre-drilled Holes", price: 10 }],
           allowCustomText: true,
           defaultCustomText: "",
-          fabricationNotes: ""
+          fabricationNotes: "",
+          materialsSpecs
         });
       }
 
