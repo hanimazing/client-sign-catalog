@@ -3563,7 +3563,6 @@
           </div>` : ""}
 
           <div class="max-w-5xl w-full mx-auto bg-slate-900 border border-slate-700 rounded-b-2xl px-5 py-3 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
-            <span><strong>Fabrication Notes:</strong> ${escapeHtml(sign.fabricationNotes || sign.description)}</span>
             <span class="font-mono text-slate-400">Sizes: ${escapeHtml((sign.sizes || []).join(" | "))}</span>
           </div>
         </div>
@@ -3711,9 +3710,6 @@
               </div>
 
               <p class="text-xs text-slate-300 leading-relaxed">${escapeHtml(sign.description)}</p>
-              <div class="bg-slate-800/80 border border-slate-700 rounded-lg p-3 text-xs text-amber-200">
-                <strong>Spec Note:</strong> ${escapeHtml(sign.fabricationNotes || "Standard fabrication")}
-              </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 <div>
@@ -4531,11 +4527,43 @@
       }
     }
 
+    function handleCategorySelectChange(e) {
+      const select = e.target;
+      if (select.value !== "__add_new_category__") {
+        select.dataset.previousCategory = select.value;
+        return;
+      }
+      const name = (prompt("New category name:") || "").trim();
+      if (!name) {
+        select.value = select.dataset.previousCategory || select.options[0]?.value || "";
+        return;
+      }
+      let option = Array.from(select.options).find(o => o.value === name);
+      if (!option) {
+        option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        select.insertBefore(option, select.querySelector('option[value="__add_new_category__"]'));
+      }
+      select.value = name;
+      select.dataset.previousCategory = name;
+    }
+
     function openSignEditorModal(catalogId, signId = null) {
       if (!isMasterAdmin()) return;
       const catalog = state.catalogs.find(c => c.id === catalogId);
       const existing = signId ? catalog.signs.find(s => s.id === signId) : null;
       editorGalleryImages = normalizeGalleryImages(existing || {});
+      const catalogCategories = [];
+      (catalog.signs || []).forEach(sign => {
+        const cat = (sign.category || "").trim();
+        if (cat && !catalogCategories.includes(cat)) catalogCategories.push(cat);
+      });
+      const currentCategory = (existing?.category || "").trim();
+      if (currentCategory && !catalogCategories.includes(currentCategory)) catalogCategories.push(currentCategory);
+      const selectedCategory = currentCategory || catalogCategories[0] || "";
+      const categoryOptions = catalogCategories.map(cat =>
+        `<option value="${escapeHtml(cat)}" ${cat === selectedCategory ? "selected" : ""}>${escapeHtml(cat)}</option>`).join("");
 
       const modal = document.getElementById("modalRoot");
       modal.classList.remove("hidden");
@@ -4555,7 +4583,10 @@
                 </div>
                 <div>
                   <label class="block text-slate-300 mb-1">Category *</label>
-                  <input type="text" id="seCat" required value="${escapeHtml(existing ? existing.category : "Jobsite Signs")}" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white" />
+                  <select id="seCat" required onchange="handleCategorySelectChange(event)" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white">
+                    ${categoryOptions}
+                    <option value="__add_new_category__">＋ Add new category…</option>
+                  </select>
                 </div>
               </div>
               <div>
@@ -4569,20 +4600,14 @@
               <div class="bg-slate-800/60 border border-dashed border-amber-500/50 rounded-lg p-3 space-y-2">
                 <button type="button" onclick="document.getElementById('seProductFiles').click()" class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold">Add product files</button>
                 <input type="file" id="seProductFiles" multiple accept="application/pdf,image/*,.txt,.csv" onchange="handleProductFiles(event)" class="hidden" />
-                <p class="text-slate-400">Upload the product work order and proof to auto-generate the description and spec list. Reference only — these files are not saved, not shown in the catalog, and are never used as the sign image.</p>
+                <p class="text-slate-400">Upload the product work order and proof to auto-generate the description and sizes. Reference only — these files are not saved, not shown in the catalog, and are never used as the sign image.</p>
                 <p id="seProductFilesStatus" class="text-amber-300"></p>
               </div>
-              <div>
-                <label class="block text-slate-300 mb-1">Main Stock Image (shown on the sign card)</label>
-                <input type="file" accept="image/*" onchange="handleSingleSignArtUpload(event)" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-300" />
-                <input type="hidden" id="seCustomImg" value="${escapeHtml(existing?.customImage || "")}" />
-                <img id="seImgPreview" src="${escapeHtml(existing?.customImage || "")}" class="${existing?.customImage ? "" : "hidden"} mt-2 max-h-40 rounded border border-slate-600 bg-white object-contain" />
-                <p id="seImgStatus" class="text-amber-300 mt-1"></p>
-              </div>
               <div class="bg-slate-800/60 border border-slate-700 rounded-lg p-3 space-y-2">
-                <label class="block text-slate-300 font-bold">All Sign Images — add, remove, or choose main</label>
-                <p class="text-slate-400">Upload more images below, remove any image, or click “Make main” on an already-uploaded image. The main image appears on the card; the rest appear behind “View more.”</p>
-                <input type="file" accept="image/*" multiple onchange="handleGalleryArtUpload(event)" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-300" />
+                <label class="block text-slate-300 font-bold">Sign Images — upload one or many at once</label>
+                <p class="text-slate-400">Select multiple files in one go. The first image automatically becomes the main stock image (shown on the sign card) if the sign doesn't have one yet; the rest go behind “View more.” You can change the main image anytime with “Make main” below.</p>
+                <input type="file" accept="image/*" multiple onchange="handleSignImagesUpload(event)" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-slate-300" />
+                <input type="hidden" id="seCustomImg" value="${escapeHtml(existing?.customImage || "")}" />
                 <div id="seGalleryPreview" class="grid grid-cols-2 sm:grid-cols-3 gap-2"></div>
                 <p id="seGalleryStatus" class="text-amber-300"></p>
               </div>
@@ -4595,10 +4620,6 @@
                   <label class="block text-slate-300 mb-1">Base Price ($)</label>
                   <input type="number" id="seBasePrice" required value="${existing?.substrates?.[0]?.price ?? 150}" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-amber-300 font-mono font-bold" />
                 </div>
-              </div>
-              <div>
-                <label class="block text-slate-300 mb-1">Spec List / Fabrication Notes</label>
-                <textarea id="seNotes" rows="4" class="w-full bg-slate-800 border border-slate-600 rounded-lg px-3 py-2 text-white">${escapeHtml(existing ? existing.fabricationNotes : "")}</textarea>
               </div>
               <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-lg bg-slate-800 text-slate-300 font-bold">Cancel</button>
@@ -4632,17 +4653,12 @@
             <button type="button" onclick="removeEditorGalleryImage(${i})" class="text-[11px] font-bold text-red-300 hover:text-red-200">Remove</button>
           </div>
         </div>`).join("");
-      wrap.innerHTML = (mainCard + galleryCards) || `<p class="text-slate-500 col-span-full">No images yet. Upload a main image above or add images here.</p>`;
+      wrap.innerHTML = (mainCard + galleryCards) || `<p class="text-slate-500 col-span-full">No images yet. Upload one or more images above — the first becomes the main stock image.</p>`;
     }
 
     function setEditorMainImage(src) {
       const el = document.getElementById("seCustomImg");
       if (el) el.value = src || "";
-      const prev = document.getElementById("seImgPreview");
-      if (prev) {
-        prev.src = src || "";
-        prev.classList.toggle("hidden", !src);
-      }
       renderEditorGalleryPreview();
     }
 
@@ -4673,26 +4689,36 @@
       if (status) status.textContent = "Image removed — click Save Sign SKU to save the change.";
     }
 
-    async function handleGalleryArtUpload(e) {
+    async function handleSignImagesUpload(e) {
       const files = Array.from(e.target.files || []);
       const status = document.getElementById("seGalleryStatus");
       if (!files.length) return;
-      if (status) status.textContent = "Preparing " + files.length + " gallery image(s)…";
+      if (status) status.textContent = "Preparing " + files.length + " image(s)…";
+      let addedMain = false, addedGallery = 0;
+      const failures = [];
       for (const file of files) {
         try {
           const src = await compressCatalogImage(file);
           const mainSrc = document.getElementById("seCustomImg")?.value || "";
           if (!mainSrc) {
             setEditorMainImage(src);
+            addedMain = true;
           } else if (src !== mainSrc && !editorGalleryImages.some(img => img.src === src)) {
             editorGalleryImages.push({ src, caption: file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "), kind: "Gallery" });
+            addedGallery++;
           }
         } catch (err) {
-          if (status) status.textContent = "Could not read " + file.name + ": " + err.message;
+          failures.push(file.name);
         }
       }
       renderEditorGalleryPreview();
-      if (status) status.textContent = "Images ready — choose a main image if needed, then click Save Sign SKU.";
+      if (status) {
+        const parts = [];
+        if (addedMain) parts.push("first image set as main stock image");
+        if (addedGallery) parts.push(addedGallery + " image(s) added to gallery");
+        if (failures.length) parts.push("could not read: " + failures.join(", "));
+        status.textContent = (parts.length ? parts.join("; ") + ". " : "") + "Click Save Sign SKU to save.";
+      }
       e.target.value = "";
     }
 
@@ -4746,11 +4772,9 @@ async function handleProductFiles(e) {
   }
   const draft = buildProductDraft(text);
   const descEl = document.getElementById("seDesc");
-  const notesEl = document.getElementById("seNotes");
   const sizesEl = document.getElementById("seSizes");
   const nameEl = document.getElementById("seName");
   if (descEl && draft.description) descEl.value = draft.description;
-  if (notesEl && draft.specs.length) notesEl.value = draft.specs.join("\n");
   if (sizesEl && draft.sizes.length) sizesEl.value = draft.sizes.join(", ");
   if (nameEl && !nameEl.value.trim() && draft.name) nameEl.value = draft.name;
   if (status) status.textContent =
@@ -4875,36 +4899,6 @@ function buildProductDraft(raw) {
   return { description, specs, sizes, name: "" };
 }
 
-    function handleSingleSignArtUpload(e) {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const status = document.getElementById("seImgStatus");
-      if (status) status.textContent = "Preparing image…";
-      const reader = new FileReader();
-      reader.onload = () => {
-        const img = new Image();
-        img.onload = () => {
-          // Resize/compress so the image fits browser storage and the save sticks.
-          const maxDim = 1400;
-          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-          const canvas = document.createElement("canvas");
-          canvas.width = Math.round(img.width * scale);
-          canvas.height = Math.round(img.height * scale);
-          canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-          const dataUrl = file.type === "image/svg+xml" ? reader.result : canvas.toDataURL("image/jpeg", 0.88);
-          const el = document.getElementById("seCustomImg");
-          if (el) el.value = dataUrl;
-          const prev = document.getElementById("seImgPreview");
-          if (prev) { prev.src = dataUrl; prev.classList.remove("hidden"); }
-          renderEditorGalleryPreview();
-          if (status) status.textContent = "Main image ready — click Save Sign SKU to save it permanently.";
-        };
-        img.onerror = () => { if (status) status.textContent = "Could not read that image file."; };
-        img.src = reader.result;
-      };
-      reader.readAsDataURL(file);
-    }
-
     function saveSignRecord(e, catalogId, signId) {
       e.preventDefault();
       const catalog = state.catalogs.find(c => c.id === catalogId);
@@ -4917,7 +4911,6 @@ function buildProductDraft(raw) {
       const customImage = document.getElementById("seCustomImg").value;
       const sizes = document.getElementById("seSizes").value.split(",").map(s => s.trim()).filter(Boolean);
       const basePrice = Number(document.getElementById("seBasePrice").value) || 0;
-      const fabricationNotes = document.getElementById("seNotes").value.trim();
 
       if (signId) {
         const existing = catalog.signs.find(s => s.id === signId);
@@ -4929,7 +4922,6 @@ function buildProductDraft(raw) {
           existing.customImage = customImage;
           existing.galleryImages = editorGalleryImages;
           existing.sizes = sizes;
-          existing.fabricationNotes = fabricationNotes;
           if (existing.substrates && existing.substrates[0]) {
             existing.substrates[0].price = basePrice;
           }
@@ -4950,7 +4942,7 @@ function buildProductDraft(raw) {
           addOns: [{ name: "Pre-drilled Holes", price: 10 }],
           allowCustomText: true,
           defaultCustomText: "",
-          fabricationNotes
+          fabricationNotes: ""
         });
       }
 
